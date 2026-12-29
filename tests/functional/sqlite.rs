@@ -22,8 +22,9 @@ use dbmcp_sqlite::{SqliteSource, ToolError};
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, detail_pages, details,
-    explain_ok, glob_key, is_email_token, keys, listed, names, read_ok, rows, ruled_read, search_tests, shared_tests,
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,
+    detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, masked_rows, names, read_ok, rows,
+    ruled_insert_id, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
     try_explain, try_read, try_write, write_ok,
 };
 use std::sync::Arc;
@@ -176,6 +177,23 @@ shared_tests!(
     test_read_query_pagination_duplicate_names_when_skipped("LIMIT (SELECT 100)"),
     test_read_query_pagination_late_error_fails_skipped_page("LIMIT (SELECT 100)"),
     read_query_response_cap_counts_unpaged_rows_it_drops("EXPLAIN SELECT * FROM users"),
+    column_rules_rewrite_each_operator_whole,
+    column_rules_keys_follow_select_order,
+    column_rules_apply_to_star_and_keep_nulls,
+    column_rules_hash_one_json_document_to_one_token_in_any_key_order,
+    column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection,
+    column_rules_read_min_and_max_as_the_placeholder,
+    column_rules_refuse_explaining_ruled_columns_in_conditions,
+    column_rules_refuse_multi_statement_writes,
+    column_rules_refuse_laundering_writes,
+    column_rules_refuse_derived_copies_into_hashed_columns,
+    column_rules_keep_positions_across_pages,
+    column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values,
+    column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions,
+    column_rules_refuse_ruled_columns_outside_the_output,
+    column_rules_follow_views_and_refuse_ruled_view_bodies,
+    column_rules_refuse_conflicting_rules_in_one_column,
+    column_rules_redact_returning_rows,
 );
 
 search_tests!(
@@ -890,10 +908,6 @@ fn column_rule(
     }
 }
 
-async fn ruled_refusal(source: &SqliteSource, query: &str) -> String {
-    ruled_read(source, query).await.expect_err(query).to_string()
-}
-
 #[tokio::test]
 async fn column_rules_refuse_pragma_reads() {
     let source = source_with_rules(100);
@@ -904,33 +918,6 @@ async fn column_rules_refuse_pragma_reads() {
             "{query}: {refusal}"
         );
     }
-}
-
-#[tokio::test]
-async fn column_rules_rewrite_each_operator_whole() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(
-        &source,
-        "SELECT name, email, phone, ssn, credit_card FROM users WHERE id = 1",
-    )
-    .await
-    .expect("read");
-    let row = &rows[0];
-    assert_eq!(row["name"], "Alice Johnson");
-    assert!(is_email_token(&row["email"]), "{row}");
-    assert_ne!(row["phone"], "+14155552671", "{row}");
-    assert_ne!(row["ssn"], "078-05-1123", "{row}");
-    assert_eq!(row["credit_card"], "<CREDIT_CARD>", "{row}");
-}
-
-#[tokio::test]
-async fn column_rules_apply_to_star_and_keep_nulls() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT * FROM users WHERE id = 2")
-        .await
-        .expect("read");
-    assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
-    assert_eq!(rows[0]["ssn"], Value::Null);
 }
 
 #[tokio::test]
@@ -1004,31 +991,6 @@ async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
 }
 
 #[tokio::test]
-async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT doc FROM policy_json ORDER BY id")
-        .await
-        .expect("policy_json");
-    rows::assert_json_doc_tokens(&rows);
-}
-
-#[tokio::test]
-async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection() {
-    let source = source_with_rules(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
-    let guess = ruled_read(&source, "SELECT 'alice@example.com' AS g")
-        .await
-        .expect("guess")[0]["g"]
-        .clone();
-    assert!(is_email_token(&stored), "{stored}");
-    assert!(is_email_token(&guess), "{guess}");
-    assert_ne!(stored, guess, "a chosen literal must not reproduce a rule token");
-}
-
-#[tokio::test]
 async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
     let source = source_with_rules(100);
     let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
@@ -1045,16 +1007,6 @@ async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
         assert_eq!(rows[0]["e"], "<EMAIL_ADDRESS>", "{query}");
         assert_ne!(rows[0]["e"], stored, "{query}");
     }
-}
-
-#[tokio::test]
-async fn column_rules_read_min_and_max_as_the_placeholder() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users")
-        .await
-        .expect("aggregates");
-    assert_eq!(rows[0]["lo"], "<EMAIL_ADDRESS>", "{}", rows[0]);
-    assert_eq!(rows[0]["hi"], "<EMAIL_ADDRESS>", "{}", rows[0]);
 }
 
 #[tokio::test]
@@ -1079,84 +1031,6 @@ async fn column_rules_read_select_list_conditions_as_the_placeholder() {
             assert_eq!(row["p"], placeholder, "{query}: {row}");
         }
     }
-}
-
-#[tokio::test]
-async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values() {
-    let source = source_with_rules(100);
-    for (query, role) in [
-        (
-            "SELECT ssn FROM users WHERE id = 1 UNION SELECT '078-05-1123'",
-            "DISTINCT or a set operation",
-        ),
-        ("SELECT DISTINCT ssn FROM users", "DISTINCT or a set operation"),
-        (
-            "SELECT count(*) AS n FROM (SELECT DISTINCT CASE WHEN ssn LIKE '0%' THEN 1 ELSE 2 END AS p FROM users) d",
-            "DISTINCT or a set operation",
-        ),
-    ] {
-        let refusal = ruled_refusal(&source, query).await;
-        assert!(
-            refusal.contains(&format!("(ruled) used in {role}")),
-            "{query}: {refusal}"
-        );
-    }
-    let query = "SELECT DISTINCT name FROM users WHERE id = 1 UNION SELECT 'x'";
-    assert_eq!(ruled_read(&source, query).await.expect(query).len(), 2);
-}
-
-#[tokio::test]
-async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions() {
-    let source = source_with_rules(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
-    assert!(is_email_token(&stored), "{stored}");
-    for query in [
-        "SELECT email FROM active_users WHERE id = 1",
-        "WITH c AS (SELECT id, email FROM users) SELECT email FROM c WHERE id = 1",
-    ] {
-        let rows = ruled_read(&source, query).await.expect(query);
-        assert_eq!(rows[0]["email"], stored, "{query}");
-    }
-    let query = "SELECT email FROM users WHERE id = 1 UNION ALL SELECT NULL";
-    let rows = ruled_read(&source, query).await.expect(query);
-    let mut emails: Vec<&Value> = rows.iter().map(|row| &row["email"]).collect();
-    emails.sort_by_key(|email| email.is_null());
-    assert_eq!(emails, [&stored, &Value::Null], "{query}");
-}
-
-#[tokio::test]
-async fn column_rules_follow_views_and_refuse_ruled_view_bodies() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT email FROM active_users WHERE id = 1")
-        .await
-        .expect("view");
-    assert!(is_email_token(&rows[0]["email"]));
-    let refusal = ruled_refusal(&source, "SELECT id FROM users_with_ssn").await;
-    assert!(refusal.contains("users_with_ssn"), "{refusal}");
-}
-
-#[tokio::test]
-async fn column_rules_refuse_ruled_columns_outside_the_output() {
-    let source = source_with_rules(100);
-    for query in [
-        "SELECT id FROM users WHERE email = 'alice@example.com'",
-        "SELECT u.id FROM users u JOIN orders o ON o.customer_email = u.email",
-        "SELECT count(*) FROM users GROUP BY email",
-        "SELECT id FROM users ORDER BY ssn",
-    ] {
-        let refusal = ruled_refusal(&source, query).await;
-        assert!(refusal.contains("(ruled) used in"), "{query}: {refusal}");
-    }
-}
-
-#[tokio::test]
-async fn column_rules_refuse_conflicting_rules_in_one_column() {
-    let source = source_with_rules(100);
-    let refusal = ruled_refusal(&source, "SELECT email || phone AS contact FROM users").await;
-    assert!(refusal.contains("conflicting"), "{refusal}");
 }
 
 #[tokio::test]
@@ -1271,45 +1145,6 @@ async fn column_rules_refuse_read_query_bytecode_explain_of_ruled_relations() {
 }
 
 #[tokio::test]
-async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
-    let source = source_with_rules(100);
-    let error = try_explain(&source, "SELECT id FROM users WHERE email = 'x'")
-        .await
-        .expect_err("ruled condition");
-    assert!(error.to_string().contains("column policy"), "{error}");
-    assert!(error.to_string().contains("WHERE"), "{error}");
-}
-
-#[tokio::test]
-async fn column_rules_refuse_laundering_writes() {
-    let source = source_with_rules(100);
-    let error = try_write(&source, "INSERT INTO audit (note) SELECT email FROM users")
-        .await
-        .expect_err("laundering");
-    assert!(error.to_string().contains("column policy"), "{error}");
-    let rows = ruled_read(&source, "SELECT count(*) AS n FROM audit")
-        .await
-        .expect("count");
-    assert_eq!(rows[0]["n"], 2);
-}
-
-#[tokio::test]
-async fn column_rules_redact_returning_rows() {
-    let source = source_with_rules(100);
-    let response = write_ok(
-        &source,
-        "UPDATE policy_hashed SET email = email WHERE id = 2 RETURNING id, email",
-    )
-    .await;
-    assert_eq!(response.rows_affected, 1);
-    assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
-}
-
-async fn ruled_insert_id(source: &SqliteSource, query: &str) -> Option<u64> {
-    try_write(source, query).await.expect(query).last_insert_id
-}
-
-#[tokio::test]
 async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     let source = source_with_rules(100);
     for query in [
@@ -1345,10 +1180,6 @@ async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     }
 }
 
-async fn ruled_write(source: &SqliteSource, query: &str) -> Result<u64, ToolError> {
-    try_write(source, query).await.map(|response| response.rows_affected)
-}
-
 #[tokio::test]
 async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     let source = new_source(
@@ -1376,16 +1207,6 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     assert!(error.to_string().contains("wildcard"), "{error}");
 }
 
-async fn count_id(source: &SqliteSource, table: &str, id: i64) -> Value {
-    let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
-}
-
-async fn stored_token(source: &SqliteSource, table: &str, id: i64) -> Value {
-    let query = format!("SELECT email FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
-}
-
 #[tokio::test]
 async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     let source = source_with_rules(100);
@@ -1408,26 +1229,6 @@ async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     }
     assert_eq!(count_id(&source, "policy_hashed", 900).await, 0);
     assert_eq!(stored_token(&source, "policy_hashed", 1).await, before);
-}
-
-#[tokio::test]
-async fn column_rules_refuse_derived_copies_into_hashed_columns() {
-    let source = source_with_rules(100);
-    let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
-    let error = ruled_write(&source, query).await.expect_err(query);
-    assert!(
-        error
-            .to_string()
-            .contains("would weaken the rules of its source columns"),
-        "{error}"
-    );
-    assert_eq!(count_id(&source, "policy_hashed_copy", 900).await, 0);
-}
-
-async fn masked_rows(source: &SqliteSource, table: &str, column: &str) -> Vec<Value> {
-    let query = format!("SELECT {column} FROM {table} ORDER BY id");
-    let rows = ruled_read(source, &query).await.expect(&query);
-    rows.into_iter().map(|row| row[column].clone()).collect()
 }
 
 #[tokio::test]
@@ -1488,11 +1289,6 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     }
 }
 
-async fn count_parent(source: &SqliteSource, k: &str) -> Value {
-    let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
-}
-
 #[tokio::test]
 async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed_columns() {
     let source = source_with_rules(100);
@@ -1525,13 +1321,6 @@ async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed
     assert_eq!(count_id(&source, "policy_hashed_trigger", 900).await, 0);
 }
 
-async fn stored_k(source: &SqliteSource, table: &str) -> Value {
-    let query = format!("SELECT k FROM {table} WHERE id = 1");
-    let token = ruled_read(source, &query).await.expect(&query)[0]["k"].clone();
-    assert!(is_email_token(&token), "{token}");
-    token
-}
-
 #[tokio::test]
 async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() {
     let source = source_with_rules(100);
@@ -1558,42 +1347,11 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
 }
 
 #[tokio::test]
-async fn column_rules_keep_positions_across_pages() {
-    let source = source_with_rules(2);
-    let first = read_ok(&source, "SELECT id, email FROM users ORDER BY id").await;
-    assert_eq!(first.rows.len(), 2);
-    assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
-    let second = source
-        .page(ReadRequest {
-            query: "SELECT id, email FROM users ORDER BY id".into(),
-            cursor: first.next_cursor,
-            ..Default::default()
-        })
-        .await
-        .expect("second page");
-    assert!(!second.rows.is_empty());
-    assert!(second.rows.iter().all(|row| is_email_token(&row["email"])));
-    assert_ne!(first.rows[0]["id"], second.rows[0]["id"]);
-}
-
-#[tokio::test]
 async fn column_rules_withhold_value_echoing_errors() {
     let source = source_with_rules(100);
     let refusal = ruled_refusal(&source, "SELECT json_extract('{}', email) AS x FROM users").await;
     assert!(refusal.contains("withheld"), "{refusal}");
     assert!(!refusal.contains("@example.com"), "{refusal}");
-}
-
-#[tokio::test]
-async fn column_rules_refuse_multi_statement_writes() {
-    let source = source_with_rules(100);
-    let error = try_write(
-        &source,
-        "UPDATE audit SET note = 'a' WHERE id = 1; UPDATE audit SET note = 'ok' WHERE id = 1",
-    )
-    .await
-    .expect_err("multi-statement");
-    assert!(error.to_string().contains("column policy"), "{error}");
 }
 
 #[tokio::test]
@@ -1652,13 +1410,4 @@ async fn write_query_returning_keys_follow_returning_order() {
         .await
         .expect("update");
     assert_eq!(keys(&response.rows[0]), ["name", "id", "email"]);
-}
-
-#[tokio::test]
-async fn column_rules_keys_follow_select_order() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT phone, name, email FROM users WHERE id = 1")
-        .await
-        .expect("read");
-    assert_eq!(keys(&rows[0]), ["phone", "name", "email"]);
 }

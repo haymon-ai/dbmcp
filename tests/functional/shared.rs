@@ -411,6 +411,59 @@ pub async fn ruled_read(source: &impl Backend, query: &str) -> Result<Vec<Value>
     source.read(query).await.map(|response| response.rows)
 }
 
+pub async fn ruled_refusal(source: &impl Backend, query: &str) -> String {
+    ruled_read(source, query).await.expect_err(query).to_string()
+}
+
+pub async fn ruled_write_refusal(source: &impl Backend, query: &str) -> String {
+    try_write(source, query).await.expect_err(query).to_string()
+}
+
+pub async fn ruled_insert_id(source: &impl Backend, query: &str) -> Option<u64> {
+    try_write(source, query).await.expect(query).last_insert_id
+}
+
+pub async fn ruled_write(source: &impl Backend, query: &str) -> Result<u64, ToolError> {
+    try_write(source, query).await.map(|response| response.rows_affected)
+}
+
+pub async fn count_id(source: &impl Backend, table: &str, id: i64) -> Value {
+    let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
+    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
+}
+
+pub async fn stored_token(source: &impl Backend, table: &str, id: i64) -> Value {
+    let query = format!("SELECT email FROM {table} WHERE id = {id}");
+    ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
+}
+
+pub async fn masked_rows(source: &impl Backend, table: &str, column: &str) -> Vec<Value> {
+    let query = format!("SELECT {column} FROM {table} ORDER BY id");
+    let rows = ruled_read(source, &query).await.expect(&query);
+    rows.into_iter().map(|row| row[column].clone()).collect()
+}
+
+pub async fn count_parent(source: &impl Backend, k: &str) -> Value {
+    let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
+    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
+}
+
+pub async fn stored_k(source: &impl Backend, table: &str) -> Value {
+    let query = format!("SELECT k FROM {table} WHERE id = 1");
+    let token = ruled_read(source, &query).await.expect(&query)[0]["k"].clone();
+    assert!(is_email_token(&token), "{token}");
+    token
+}
+
+/// Whether `key` appears in any object at any depth of `value`.
+pub fn has_key(value: &Value, key: &str) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key(key) || map.values().any(|v| has_key(v, key)),
+        Value::Array(items) => items.iter().any(|v| has_key(v, key)),
+        _ => false,
+    }
+}
+
 /// Generates one `#[tokio::test]` per check of this module, under the check's name.
 macro_rules! shared_tests {
     ($backend:ty; $($name:ident $(($($argument:expr),* $(,)?))?),* $(,)?) => {$(
@@ -1286,4 +1339,254 @@ pub async fn read_query_response_cap_counts_unpaged_rows_it_drops<B: Fixture>(qu
     assert!(response.truncation.truncated);
     assert!(response.next_cursor.is_none());
     assert!(response.truncation.rows_omitted.is_some_and(|omitted| omitted > 0));
+}
+
+pub async fn column_rules_rewrite_each_operator_whole<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(
+        &source,
+        "SELECT name, email, phone, ssn, credit_card FROM users WHERE id = 1",
+    )
+    .await
+    .expect("read");
+    let row = &rows[0];
+    assert_eq!(row["name"], "Alice Johnson");
+    assert!(is_email_token(&row["email"]), "{row}");
+    assert_ne!(row["phone"], "+14155552671", "{row}");
+    assert_ne!(row["ssn"], "078-05-1123", "{row}");
+    assert_eq!(row["credit_card"], "<CREDIT_CARD>", "{row}");
+}
+
+pub async fn column_rules_keys_follow_select_order<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(&source, "SELECT phone, name, email FROM users WHERE id = 1")
+        .await
+        .expect("read");
+    assert_eq!(keys(&rows[0]), ["phone", "name", "email"]);
+}
+
+pub async fn column_rules_apply_to_star_and_keep_nulls<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(&source, "SELECT * FROM users WHERE id = 2")
+        .await
+        .expect("read");
+    assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
+    assert_eq!(rows[0]["ssn"], Value::Null);
+}
+
+pub async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(&source, "SELECT doc FROM policy_json ORDER BY id")
+        .await
+        .expect("policy_json");
+    crate::rows::assert_json_doc_tokens(&rows);
+}
+
+pub async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
+        .await
+        .expect("stored")[0]["email"]
+        .clone();
+    let guess = ruled_read(&source, "SELECT 'alice@example.com' AS g")
+        .await
+        .expect("guess")[0]["g"]
+        .clone();
+    assert!(is_email_token(&stored), "{stored}");
+    assert!(is_email_token(&guess), "{guess}");
+    assert_ne!(stored, guess, "a chosen literal must not reproduce a rule token");
+}
+
+pub async fn column_rules_read_min_and_max_as_the_placeholder<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users")
+        .await
+        .expect("aggregates");
+    assert_eq!(rows[0]["lo"], "<EMAIL_ADDRESS>", "{}", rows[0]);
+    assert_eq!(rows[0]["hi"], "<EMAIL_ADDRESS>", "{}", rows[0]);
+}
+
+pub async fn column_rules_refuse_explaining_ruled_columns_in_conditions<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let error = try_explain(&source, "SELECT id FROM users WHERE email = 'x'")
+        .await
+        .expect_err("ruled condition");
+    assert!(error.to_string().contains("column policy"), "{error}");
+    assert!(error.to_string().contains("WHERE"), "{error}");
+}
+
+pub async fn column_rules_refuse_multi_statement_writes<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let error = try_write(
+        &source,
+        "UPDATE audit SET note = 'a' WHERE id = 1; UPDATE audit SET note = 'ok' WHERE id = 1",
+    )
+    .await
+    .expect_err("multi-statement");
+    assert!(error.to_string().contains("column policy"), "{error}");
+}
+
+pub async fn column_rules_refuse_laundering_writes<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let error = try_write(&source, "INSERT INTO audit (note) SELECT email FROM users")
+        .await
+        .expect_err("laundering");
+    assert!(error.to_string().contains("column policy"), "{error}");
+    let rows = ruled_read(&source, "SELECT count(*) AS n FROM audit")
+        .await
+        .expect("count");
+    assert_eq!(rows[0]["n"], 2);
+}
+
+pub async fn column_rules_refuse_derived_copies_into_hashed_columns<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
+    let error = ruled_write(&source, query).await.expect_err(query);
+    assert!(
+        error
+            .to_string()
+            .contains("would weaken the rules of its source columns"),
+        "{error}"
+    );
+    assert_eq!(count_id(&source, "policy_hashed_copy", 900).await, 0);
+}
+
+pub async fn column_rules_keep_positions_across_pages<B: Fixture>() {
+    let source = source_with_rules::<B>(2);
+    let query = "SELECT id, email FROM users ORDER BY id";
+    let first = read_ok(&source, query).await;
+    assert_eq!(first.rows.len(), 2);
+    assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
+    let second = source
+        .page(ReadRequest {
+            query: query.into(),
+            cursor: first.next_cursor,
+            ..Default::default()
+        })
+        .await
+        .expect("second page");
+    assert!(!second.rows.is_empty());
+    assert!(second.rows.iter().all(|row| is_email_token(&row["email"])));
+    assert_ne!(first.rows[0]["id"], second.rows[0]["id"]);
+}
+
+pub async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    for (query, role) in [
+        (
+            "SELECT ssn FROM users WHERE id = 1 UNION SELECT '078-05-1123'",
+            "DISTINCT or a set operation",
+        ),
+        ("SELECT DISTINCT ssn FROM users", "DISTINCT or a set operation"),
+        (
+            "SELECT count(*) AS n FROM (SELECT DISTINCT CASE WHEN ssn LIKE '0%' THEN 1 ELSE 2 END AS p FROM users) d",
+            "DISTINCT or a set operation",
+        ),
+    ] {
+        let refusal = ruled_refusal(&source, query).await;
+        assert!(
+            refusal.contains(&format!("(ruled) used in {role}")),
+            "{query}: {refusal}"
+        );
+    }
+    let query = "SELECT DISTINCT name FROM users WHERE id = 1 UNION SELECT 'x'";
+    assert_eq!(ruled_read(&source, query).await.expect(query).len(), 2);
+}
+
+pub async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
+        .await
+        .expect("stored")[0]["email"]
+        .clone();
+    assert!(is_email_token(&stored), "{stored}");
+    for query in [
+        "SELECT email FROM active_users WHERE id = 1",
+        "WITH c AS (SELECT id, email FROM users) SELECT email FROM c WHERE id = 1",
+    ] {
+        let rows = ruled_read(&source, query).await.expect(query);
+        assert_eq!(rows[0]["email"], stored, "{query}");
+    }
+    let query = "SELECT email FROM users WHERE id = 1 UNION ALL SELECT NULL";
+    let rows = ruled_read(&source, query).await.expect(query);
+    let mut emails: Vec<&Value> = rows.iter().map(|row| &row["email"]).collect();
+    emails.sort_by_key(|email| email.is_null());
+    assert_eq!(emails, [&stored, &Value::Null], "{query}");
+}
+
+pub async fn column_rules_refuse_ruled_columns_outside_the_output<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    for query in [
+        "SELECT id FROM users WHERE email = 'alice@example.com'",
+        "SELECT u.id FROM users u JOIN orders o ON o.customer_email = u.email",
+        "SELECT count(*) FROM users GROUP BY email",
+        "SELECT id FROM users ORDER BY ssn",
+    ] {
+        let refusal = ruled_refusal(&source, query).await;
+        assert!(refusal.contains("(ruled) used in"), "{query}: {refusal}");
+    }
+}
+
+pub async fn column_rules_follow_views_and_refuse_ruled_view_bodies<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let rows = ruled_read(&source, "SELECT email FROM active_users WHERE id = 1")
+        .await
+        .expect("view");
+    assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
+    let refusal = ruled_refusal(&source, "SELECT id FROM users_with_ssn").await;
+    assert!(refusal.contains("users_with_ssn"), "{refusal}");
+}
+
+pub async fn column_rules_refuse_conflicting_rules_in_one_column<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let refusal = ruled_refusal(&source, "SELECT email || phone AS contact FROM users").await;
+    assert!(refusal.contains("conflicting"), "{refusal}");
+}
+
+pub async fn column_rules_redact_returning_rows<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    let response = write_ok(
+        &source,
+        "UPDATE policy_hashed SET email = email WHERE id = 2 RETURNING id, email",
+    )
+    .await;
+    assert_eq!(response.rows_affected, 1);
+    assert!(is_email_token(&response.rows[0]["email"]), "{}", response.rows[0]);
+}
+
+pub async fn column_rules_replace_and_drop_views<B: Fixture>() {
+    let source = source_with_rules::<B>(100);
+    for query in [
+        "CREATE VIEW policy_audit_view AS SELECT id FROM audit",
+        "CREATE OR REPLACE VIEW policy_audit_view AS SELECT id, note FROM audit",
+        "DROP VIEW policy_audit_view",
+    ] {
+        try_write(&source, query).await.expect(query);
+    }
+}
+
+pub async fn test_read_query_timeout_above_cap_is_rejected<B: Fixture>() {
+    let source = source_with::<B>(&database::Config {
+        query_timeout: 3,
+        max_query_timeout: 10,
+        ..B::config(true, true)
+    });
+    let err = source
+        .page(ReadRequest {
+            query: "SELECT 1".into(),
+            timeout: Some(11),
+            ..Default::default()
+        })
+        .await
+        .expect_err("above the cap");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
+    let err = source
+        .page(ReadRequest {
+            query: "SELECT 1".into(),
+            timeout: Some(0),
+            ..Default::default()
+        })
+        .await
+        .expect_err("zero");
+    assert_eq!(err.to_string(), "timeout must be at least 1 second");
 }

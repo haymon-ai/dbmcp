@@ -28,9 +28,10 @@ use rmcp::model::ErrorData;
 use serde_json::Value;
 use shared::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
-    assert_timed_out, built_privacy, detail_pages, details, explain_ok, glob_key, is_email_token, keys, listed, names,
-    read_ok, rows, ruled_read, search_tests, shared_tests, try_analyze, try_explain, try_list, try_read, try_write,
-    write_ok,
+    assert_timed_out, built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key,
+    is_email_token, keys, listed, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
+    ruled_write_refusal, search_tests, shared_tests, stored_token, try_analyze, try_explain, try_list, try_read,
+    try_write, write_ok,
 };
 use std::assert_matches;
 use std::sync::Arc;
@@ -239,6 +240,22 @@ shared_tests!(
     test_read_query_pagination_duplicate_names_when_skipped("LIMIT 18446744073709551615"),
     test_read_query_pagination_late_error_fails_skipped_page("LIMIT 18446744073709551615"),
     read_query_response_cap_counts_unpaged_rows_it_drops("DESCRIBE users"),
+    column_rules_rewrite_each_operator_whole,
+    column_rules_keys_follow_select_order,
+    column_rules_apply_to_star_and_keep_nulls,
+    column_rules_hash_one_json_document_to_one_token_in_any_key_order,
+    column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection,
+    column_rules_read_min_and_max_as_the_placeholder,
+    column_rules_refuse_explaining_ruled_columns_in_conditions,
+    column_rules_refuse_laundering_writes,
+    column_rules_refuse_derived_copies_into_hashed_columns,
+    column_rules_keep_positions_across_pages,
+    column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values,
+    column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions,
+    column_rules_refuse_ruled_columns_outside_the_output,
+    column_rules_follow_views_and_refuse_ruled_view_bodies,
+    column_rules_replace_and_drop_views,
+    test_read_query_timeout_above_cap_is_rejected,
 );
 
 search_tests!(
@@ -539,39 +556,6 @@ async fn test_read_query_timeout_sets_session_timeout() {
     };
     // The time left of the 7 s call timeout when the statement starts.
     assert!((expected * 0.97..=expected).contains(&value), "{variable} = {value}");
-}
-
-#[tokio::test]
-async fn test_read_query_timeout_above_cap_is_rejected() {
-    let source = source_with(&database::Config {
-        query_timeout: 3,
-        max_query_timeout: 10,
-        ..base_db_config(true)
-    });
-    let err = source
-        .read(
-            ReadRequest {
-                query: "SELECT 1".into(),
-                timeout: Some(11),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("above the cap");
-    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
-    let err = source
-        .read(
-            ReadRequest {
-                query: "SELECT 1".into(),
-                timeout: Some(0),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("zero");
-    assert_eq!(err.to_string(), "timeout must be at least 1 second");
 }
 
 #[tokio::test]
@@ -3293,18 +3277,6 @@ fn ruled_source(user: Option<&str>, page_size: u16) -> MysqlSource {
     )
 }
 
-async fn ruled_refusal(source: &MysqlSource, query: &str) -> String {
-    ruled_read(source, query).await.expect_err(query).to_string()
-}
-
-async fn ruled_write_refusal(source: &MysqlSource, query: &str) -> String {
-    try_write(source, query).await.expect_err(query).to_string()
-}
-
-async fn ruled_insert_id(source: &MysqlSource, query: &str) -> Option<u64> {
-    try_write(source, query).await.expect(query).last_insert_id
-}
-
 #[tokio::test]
 async fn column_rules_hide_the_insert_id_of_a_ruled_table() {
     let source = source_with_rules(100);
@@ -3365,42 +3337,6 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
     assert_eq!(rows[0]["name"], "signup", "{}", rows[0]);
     let message = ruled_write_refusal(&source, "INSERT INTO posts (user_id, title) VALUES (1, 'wildcard')").await;
     assert!(message.contains("wildcard"), "{message}");
-}
-
-#[tokio::test]
-async fn column_rules_rewrite_each_operator_whole() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(
-        &source,
-        "SELECT name, email, phone, ssn, credit_card FROM users WHERE id = 1",
-    )
-    .await
-    .expect("read");
-    let row = &rows[0];
-    assert_eq!(row["name"], "Alice Johnson");
-    assert!(is_email_token(&row["email"]), "{row}");
-    assert_ne!(row["phone"], "+14155552671", "{row}");
-    assert_ne!(row["ssn"], "078-05-1123", "{row}");
-    assert_eq!(row["credit_card"], "<CREDIT_CARD>", "{row}");
-}
-
-#[tokio::test]
-async fn column_rules_keys_follow_select_order() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT phone, name, email FROM users WHERE id = 1")
-        .await
-        .expect("read");
-    assert_eq!(keys(&rows[0]), ["phone", "name", "email"]);
-}
-
-#[tokio::test]
-async fn column_rules_apply_to_star_and_keep_nulls() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT * FROM users WHERE id = 2")
-        .await
-        .expect("read");
-    assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
-    assert_eq!(rows[0]["ssn"], Value::Null);
 }
 
 #[tokio::test]
@@ -3493,31 +3429,6 @@ async fn column_rules_hash_the_same_value_to_the_same_token_across_tables() {
 }
 
 #[tokio::test]
-async fn column_rules_hash_one_json_document_to_one_token_in_any_key_order() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT doc FROM policy_json ORDER BY id")
-        .await
-        .expect("policy_json");
-    rows::assert_json_doc_tokens(&rows);
-}
-
-#[tokio::test]
-async fn column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection() {
-    let source = source_with_rules(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
-    let guess = ruled_read(&source, "SELECT 'alice@example.com' AS g")
-        .await
-        .expect("guess")[0]["g"]
-        .clone();
-    assert!(is_email_token(&stored), "{stored}");
-    assert!(is_email_token(&guess), "{guess}");
-    assert_ne!(stored, guess, "a chosen literal must not reproduce a rule token");
-}
-
-#[tokio::test]
 async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
     let source = source_with_rules(100);
     let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
@@ -3534,16 +3445,6 @@ async fn column_rules_read_values_a_query_computes_as_the_placeholder() {
         assert_eq!(rows[0]["e"], "<EMAIL_ADDRESS>", "{query}");
         assert_ne!(rows[0]["e"], stored, "{query}");
     }
-}
-
-#[tokio::test]
-async fn column_rules_read_min_and_max_as_the_placeholder() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT MIN(email) AS lo, MAX(email) AS hi FROM users")
-        .await
-        .expect("aggregates");
-    assert_eq!(rows[0]["lo"], "<EMAIL_ADDRESS>", "{}", rows[0]);
-    assert_eq!(rows[0]["hi"], "<EMAIL_ADDRESS>", "{}", rows[0]);
 }
 
 #[tokio::test]
@@ -3571,82 +3472,11 @@ async fn column_rules_read_select_list_conditions_as_the_placeholder() {
 }
 
 #[tokio::test]
-async fn column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values() {
-    let source = source_with_rules(100);
-    for (query, role) in [
-        (
-            "SELECT ssn FROM users WHERE id = 1 UNION SELECT '078-05-1123'",
-            "DISTINCT or a set operation",
-        ),
-        ("SELECT DISTINCT ssn FROM users", "DISTINCT or a set operation"),
-        (
-            "SELECT count(*) AS n FROM (SELECT DISTINCT CASE WHEN ssn LIKE '0%' THEN 1 ELSE 2 END AS p FROM users) d",
-            "DISTINCT or a set operation",
-        ),
-    ] {
-        let refusal = ruled_refusal(&source, query).await;
-        assert!(
-            refusal.contains(&format!("(ruled) used in {role}")),
-            "{query}: {refusal}"
-        );
-    }
-    let query = "SELECT DISTINCT name FROM users WHERE id = 1 UNION SELECT 'x'";
-    assert_eq!(ruled_read(&source, query).await.expect(query).len(), 2);
-}
-
-#[tokio::test]
-async fn column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions() {
-    let source = source_with_rules(100);
-    let stored = ruled_read(&source, "SELECT email FROM users WHERE id = 1")
-        .await
-        .expect("stored")[0]["email"]
-        .clone();
-    assert!(is_email_token(&stored), "{stored}");
-    for query in [
-        "SELECT email FROM active_users WHERE id = 1",
-        "WITH c AS (SELECT id, email FROM users) SELECT email FROM c WHERE id = 1",
-    ] {
-        let rows = ruled_read(&source, query).await.expect(query);
-        assert_eq!(rows[0]["email"], stored, "{query}");
-    }
-    let query = "SELECT email FROM users WHERE id = 1 UNION ALL SELECT NULL";
-    let rows = ruled_read(&source, query).await.expect(query);
-    let mut emails: Vec<&Value> = rows.iter().map(|row| &row["email"]).collect();
-    emails.sort_by_key(|email| email.is_null());
-    assert_eq!(emails, [&stored, &Value::Null], "{query}");
-}
-
-#[tokio::test]
-async fn column_rules_follow_views_and_refuse_ruled_view_bodies() {
-    let source = source_with_rules(100);
-    let rows = ruled_read(&source, "SELECT email FROM active_users WHERE id = 1")
-        .await
-        .expect("view");
-    assert!(is_email_token(&rows[0]["email"]), "{}", rows[0]);
-    let refusal = ruled_refusal(&source, "SELECT id FROM users_with_ssn").await;
-    assert!(refusal.contains("users_with_ssn"), "{refusal}");
-}
-
-#[tokio::test]
 async fn column_rules_refuse_views_whose_body_the_user_cannot_read() {
     let source = ruled_source(Some("policy_viewer"), 100);
     ruled_read(&source, "SELECT id FROM audit").await.expect("table read");
     let refusal = ruled_refusal(&source, "SELECT id FROM active_users").await;
     assert!(refusal.contains("column policy"), "{refusal}");
-}
-
-#[tokio::test]
-async fn column_rules_refuse_ruled_columns_outside_the_output() {
-    let source = source_with_rules(100);
-    for query in [
-        "SELECT id FROM users WHERE email = 'alice@example.com'",
-        "SELECT u.id FROM users u JOIN orders o ON o.customer_email = u.email",
-        "SELECT count(*) FROM users GROUP BY email",
-        "SELECT id FROM users ORDER BY ssn",
-    ] {
-        let refusal = ruled_refusal(&source, query).await;
-        assert!(refusal.contains("(ruled) used in"), "{query}: {refusal}");
-    }
 }
 
 #[tokio::test]
@@ -3927,16 +3757,6 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
 }
 
 #[tokio::test]
-async fn column_rules_refuse_explaining_ruled_columns_in_conditions() {
-    let source = source_with_rules(100);
-    let error = try_explain(&source, "SELECT id FROM users WHERE email = 'x'")
-        .await
-        .expect_err("ruled condition");
-    assert!(error.to_string().contains("column policy"), "{error}");
-    assert!(error.to_string().contains("WHERE"), "{error}");
-}
-
-#[tokio::test]
 async fn column_rules_leave_unruled_explain_plans_whole() {
     let source = source_with_rules(100);
     let response = explain_ok(&source, "SELECT note FROM audit WHERE note = 'x'").await;
@@ -3949,26 +3769,6 @@ fn explain_plan(rows: &[Value]) -> Value {
     assert_eq!(rows.len(), 1, "{rows:?}");
     let text = rows[0]["EXPLAIN"].as_str().expect("EXPLAIN cell is a string");
     serde_json::from_str(text).expect("EXPLAIN cell is JSON")
-}
-
-/// Whether `key` appears in any object at any depth of `value`.
-fn has_key(value: &Value, key: &str) -> bool {
-    match value {
-        Value::Object(map) => map.contains_key(key) || map.values().any(|v| has_key(v, key)),
-        Value::Array(items) => items.iter().any(|v| has_key(v, key)),
-        _ => false,
-    }
-}
-
-#[tokio::test]
-async fn column_rules_refuse_laundering_writes() {
-    let source = source_with_rules(100);
-    let refusal = ruled_write_refusal(&source, "INSERT INTO audit (note) SELECT email FROM users").await;
-    assert!(refusal.contains("column policy"), "{refusal}");
-    let rows = ruled_read(&source, "SELECT count(*) AS n FROM audit")
-        .await
-        .expect("count");
-    assert_eq!(rows[0]["n"], 2);
 }
 
 #[tokio::test]
@@ -3995,16 +3795,6 @@ async fn column_rules_redact_returning_rows() {
     }
 }
 
-async fn count_id(source: &MysqlSource, table: &str, id: i64) -> Value {
-    let query = format!("SELECT count(*) AS n FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
-}
-
-async fn stored_token(source: &MysqlSource, table: &str, id: i64) -> Value {
-    let query = format!("SELECT email FROM {table} WHERE id = {id}");
-    ruled_read(source, &query).await.expect(&query)[0]["email"].clone()
-}
-
 #[tokio::test]
 async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     let source = source_with_rules(100);
@@ -4026,24 +3816,6 @@ async fn column_rules_refuse_chosen_values_in_hashed_columns() {
     }
     assert_eq!(count_id(&source, "policy_hashed", 900).await, 0);
     assert_eq!(stored_token(&source, "policy_hashed", 1).await, before);
-}
-
-#[tokio::test]
-async fn column_rules_refuse_derived_copies_into_hashed_columns() {
-    let source = source_with_rules(100);
-    let query = "INSERT INTO policy_hashed_copy (id, email) SELECT 900, lower(email) FROM policy_hashed WHERE id = 1";
-    let refusal = ruled_write_refusal(&source, query).await;
-    assert!(
-        refusal.contains("would weaken the rules of its source columns"),
-        "{refusal}"
-    );
-    assert_eq!(count_id(&source, "policy_hashed_copy", 900).await, 0);
-}
-
-async fn masked_rows(source: &MysqlSource, table: &str, column: &str) -> Vec<Value> {
-    let query = format!("SELECT {column} FROM {table} ORDER BY id");
-    let rows = ruled_read(source, &query).await.expect(&query);
-    rows.into_iter().map(|row| row[column].clone()).collect()
 }
 
 #[tokio::test]
@@ -4114,11 +3886,6 @@ async fn column_rules_refuse_writes_the_database_fills_into_hashed_columns() {
     }
 }
 
-async fn count_parent(source: &MysqlSource, k: &str) -> Value {
-    let query = format!("SELECT count(*) AS n FROM policy_cascade_parent WHERE k = '{k}'");
-    ruled_read(source, &query).await.expect(&query)[0]["n"].clone()
-}
-
 #[tokio::test]
 async fn column_rules_refuse_writes_cascades_or_triggers_could_steer_into_hashed_columns() {
     let source = source_with_rules(100);
@@ -4173,29 +3940,6 @@ async fn column_rules_allow_same_hash_copies_nulls_and_omitted_hashed_columns() 
 }
 
 #[tokio::test]
-async fn column_rules_keep_positions_across_pages() {
-    let source = source_with_rules(2);
-    let query = "SELECT id, email FROM users ORDER BY id";
-    let first = read_ok(&source, query).await;
-    assert_eq!(first.rows.len(), 2);
-    assert!(first.rows.iter().all(|row| is_email_token(&row["email"])));
-    let second = source
-        .read(
-            ReadRequest {
-                query: query.into(),
-                cursor: first.next_cursor,
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("second page");
-    assert!(!second.rows.is_empty());
-    assert!(second.rows.iter().all(|row| is_email_token(&row["email"])));
-    assert_ne!(first.rows[0]["id"], second.rows[0]["id"]);
-}
-
-#[tokio::test]
 async fn column_rules_withhold_value_echoing_errors() {
     let source = source_with_rules(100);
     // 1366 quotes the rejected value.
@@ -4228,18 +3972,6 @@ async fn column_rules_withhold_value_echoing_errors() {
         )
         .await;
         assert!(refusal.contains("withheld"), "{refusal}");
-    }
-}
-
-#[tokio::test]
-async fn column_rules_replace_and_drop_views() {
-    let source = source_with_rules(100);
-    for query in [
-        "CREATE VIEW policy_audit_view AS SELECT id FROM audit",
-        "CREATE OR REPLACE VIEW policy_audit_view AS SELECT id, note FROM audit",
-        "DROP VIEW policy_audit_view",
-    ] {
-        try_write(&source, query).await.expect(query);
     }
 }
 
