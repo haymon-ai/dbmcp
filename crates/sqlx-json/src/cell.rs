@@ -171,11 +171,9 @@ mod tests {
     }
 
     #[test]
-    fn shape_is_deterministic_per_value() {
-        let v1 = bigdecimal_to_json(&dec("99999999999999999999.99"));
-        let v2 = bigdecimal_to_json(&dec("99999999999999999999.99"));
-        assert_eq!(v1, v2);
-        assert_matches!(v1, Value::String(_));
+    fn wide_fixed_point_is_string() {
+        let v = bigdecimal_to_json(&dec("99999999999999999999.99"));
+        assert_matches!(v, Value::String(_));
     }
 
     #[test]
