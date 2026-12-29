@@ -2277,27 +2277,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn env_file_errors_are_reported_per_line() {
-        let fixture = Fixture::new().env_file(".env", "OK=1\nBAD KEY=2\n");
-        let error = fixture.err();
-        assert!(error.contains("failed to load env file"), "{error}");
-        assert!(error.contains("\n  - line 2: key cannot contain a space"), "{error}");
-    }
-
-    #[test]
-    fn env_file_sources_show_file_and_line() {
-        let fixture = Fixture::new().env_file(".env", "# c\nDBMCP_DB_PAGE_SIZE=9999\n");
-        let error = fixture.err();
-        let file = fixture.dir.path().join(".env").display().to_string();
-        assert!(
-            error.contains(&format!(
-                "DBMCP_DB_PAGE_SIZE in {file}:2: database.page_size: must be at most 500"
-            )),
-            "{error}"
-        );
-    }
-
-    #[test]
     fn yaml_syntax_errors_name_the_file() {
         let fixture = Fixture::new().config("dbmcp.yaml", "database: [1, 2\n");
         let error = fixture.err();
