@@ -52,7 +52,7 @@ impl MysqlSource {
         }
     }
 
-    /// An empty window under the configured caps, which [`finish`](dbmcp_source::truncate::finish) applies too.
+    /// An empty window under the configured caps.
     pub(crate) fn window(&self, skip: u64, take: Option<usize>) -> Window {
         Window::new(
             skip,

@@ -44,7 +44,7 @@ impl Window {
         }
     }
 
-    /// The caps this window estimates with, for [`fit`](crate::fit) to apply.
+    /// The caps this window estimates with.
     #[must_use]
     pub const fn caps(&self) -> Caps {
         self.caps

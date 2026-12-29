@@ -97,9 +97,7 @@ impl From<Finished> for ExplainResponse {
     }
 }
 
-/// Caps the redacted rows `window` kept and settles cursor and cap fields.
-///
-/// The rows get the caps `window` estimated with ([`Window::caps`]).
+/// Caps the redacted rows `window` kept, under [`Window::caps`], and settles cursor and cap fields.
 ///
 /// `page` is `(start, page_size)` for a paged `SELECT`: a page the budget
 /// cuts short counts as cut, and leftover rows resume at a cursor. Without it, every dropped row counts as omitted.
