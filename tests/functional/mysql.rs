@@ -179,7 +179,7 @@ fn source_with_rules(page_size: u16) -> MysqlSource {
 }
 
 shared_tests!(
-    MysqlSource;
+    MysqlSource,
     test_write_query_insert_and_verify,
     test_write_query_invalid_sql,
     test_write_query_delete,
@@ -259,48 +259,238 @@ shared_tests!(
 );
 
 search_tests!(
-    MysqlSource;
-    test_list_tables_search_is_case_insensitive: Table, None,
-        &[("POST", &[Lists::SameAs(Some("post"))]), ("Post", &[Lists::SameAs(Some("post"))]), ("post", &[Lists::Containing("post")])];
-    test_list_tables_search_supports_wildcard_semantics: Table, None,
-        &[("post_", &[Lists::With(&["post_tags"])]), ("%post%", &[Lists::With(&["posts"])])];
-    test_list_tables_search_paginates_filtered_results: Table, Some(1),
-        &[("post", &[Lists::Containing("post"), Lists::With(&["posts", "post_tags"]), Lists::Distinct])];
-    test_list_views_search_filter_returns_only_matches: View, None,
-        &[("active", &[Lists::Exactly(&["active_orders", "active_users", "active_users_v2", "active_users_with_check_cascaded", "active_users_with_check_local"])])];
-    test_list_views_search_is_case_insensitive: View, None, &[("ActIvE", &[Lists::SameAs(Some("active"))])];
-    test_list_views_search_no_match_returns_empty: View, None, &[("nonexistent_view_xyz", NOTHING)];
-    test_list_views_search_supports_wildcard_semantics: View, None,
-        &[("%users%", &[Lists::With(&["active_users"]), Lists::Containing("users")]), ("active\\_%", &[Lists::StartingWith("active_")])];
-    test_list_views_search_sql_meta_payloads_are_safe: View, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("`", NOTHING), ("\\", NOTHING), ("active'; DROP VIEW bad; --", NOTHING)];
-    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
-        &[("audit", &[Lists::Exactly(&["posts_audit_after_delete", "posts_audit_after_insert", "posts_audit_after_update", "users_audit_after_insert"])])];
-    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_trigger_xyz", NOTHING)];
-    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
-        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING)];
-    test_list_triggers_search_paginates_filtered_results: Trigger, Some(2), &[("audit", &[])];
-    test_list_functions_search_filter_returns_only_matches: Function, None,
-        &[("order", &[Lists::Exactly(&["calc_order_subtotal", "calc_order_total", "recalc_order_total_v2"])])];
-    test_list_functions_search_is_case_insensitive: Function, None, &[("ORDER", &[Lists::SameAs(Some("order"))])];
-    test_list_functions_search_no_match_returns_empty: Function, None, &[("nonexistent_function_xyz", NOTHING)];
-    test_list_functions_search_supports_wildcard_semantics: Function, None,
-        &[("%order%", &[Lists::SameAs(Some("order"))])];
-    test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING), ("`", NOTHING), ("/* */", NOTHING), ("'; DROP FUNCTION calc_order_total; --", NOTHING)];
-    test_list_functions_search_paginates_filtered_results: Function, Some(2), &[("order", &[])];
-    test_list_procedures_search_filter_returns_only_matches: Procedure, None,
-        &[("archive", &[Lists::Exactly(&["archive_order", "archive_order_history", "archive_user", "purge_order_archive"])])];
-    test_list_procedures_search_is_case_insensitive: Procedure, None,
-        &[("ArChIvE", &[Lists::SameAs(Some("archive"))])];
-    test_list_procedures_search_no_match_returns_empty: Procedure, None, &[("nonexistent_proc_xyz", NOTHING)];
-    test_list_procedures_search_supports_wildcard_semantics: Procedure, None,
-        &[("archive_user", &[Lists::With(&["archive_user"])]), ("%", &[Lists::SameAs(None)])];
-    test_list_procedures_search_sql_meta_payloads_are_safe: Procedure, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("`", NOTHING), ("\\", NOTHING), ("archive'; DROP PROCEDURE bad; --", NOTHING)];
+    MysqlSource,
+    (
+        test_list_tables_search_is_case_insensitive,
+        Kind::Table,
+        None,
+        &[
+            ("POST", &[Lists::SameAs(Some("post"))]),
+            ("Post", &[Lists::SameAs(Some("post"))]),
+            ("post", &[Lists::Containing("post")])
+        ]
+    ),
+    (
+        test_list_tables_search_supports_wildcard_semantics,
+        Kind::Table,
+        None,
+        &[
+            ("post_", &[Lists::With(&["post_tags"])]),
+            ("%post%", &[Lists::With(&["posts"])])
+        ]
+    ),
+    (
+        test_list_tables_search_paginates_filtered_results,
+        Kind::Table,
+        Some(1),
+        &[(
+            "post",
+            &[
+                Lists::Containing("post"),
+                Lists::With(&["posts", "post_tags"]),
+                Lists::Distinct
+            ]
+        )]
+    ),
+    (
+        test_list_views_search_filter_returns_only_matches,
+        Kind::View,
+        None,
+        &[(
+            "active",
+            &[Lists::Exactly(&[
+                "active_orders",
+                "active_users",
+                "active_users_v2",
+                "active_users_with_check_cascaded",
+                "active_users_with_check_local"
+            ])]
+        )]
+    ),
+    (
+        test_list_views_search_is_case_insensitive,
+        Kind::View,
+        None,
+        &[("ActIvE", &[Lists::SameAs(Some("active"))])]
+    ),
+    (
+        test_list_views_search_no_match_returns_empty,
+        Kind::View,
+        None,
+        &[("nonexistent_view_xyz", NOTHING)]
+    ),
+    (
+        test_list_views_search_supports_wildcard_semantics,
+        Kind::View,
+        None,
+        &[
+            ("%users%", &[Lists::With(&["active_users"]), Lists::Containing("users")]),
+            ("active\\_%", &[Lists::StartingWith("active_")])
+        ]
+    ),
+    (
+        test_list_views_search_sql_meta_payloads_are_safe,
+        Kind::View,
+        None,
+        &[
+            ("'", NOTHING),
+            (";", NOTHING),
+            ("--", NOTHING),
+            ("`", NOTHING),
+            ("\\", NOTHING),
+            ("active'; DROP VIEW bad; --", NOTHING)
+        ]
+    ),
+    (
+        test_list_triggers_search_filter_returns_only_matches,
+        Kind::Trigger,
+        None,
+        &[(
+            "audit",
+            &[Lists::Exactly(&[
+                "posts_audit_after_delete",
+                "posts_audit_after_insert",
+                "posts_audit_after_update",
+                "users_audit_after_insert"
+            ])]
+        )]
+    ),
+    (
+        test_list_triggers_search_is_case_insensitive,
+        Kind::Trigger,
+        None,
+        &[("AUDIT", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_no_match_returns_empty,
+        Kind::Trigger,
+        None,
+        &[("nonexistent_trigger_xyz", NOTHING)]
+    ),
+    (
+        test_list_triggers_search_supports_wildcard_semantics,
+        Kind::Trigger,
+        None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_sql_meta_payloads_are_safe,
+        Kind::Trigger,
+        None,
+        &[
+            ("'", NOTHING),
+            (";", NOTHING),
+            ("--", NOTHING),
+            ("\\", NOTHING),
+            ("`", NOTHING),
+            ("/* */", NOTHING)
+        ]
+    ),
+    (
+        test_list_triggers_search_paginates_filtered_results,
+        Kind::Trigger,
+        Some(2),
+        &[("audit", &[])]
+    ),
+    (
+        test_list_functions_search_filter_returns_only_matches,
+        Kind::Function,
+        None,
+        &[(
+            "order",
+            &[Lists::Exactly(&[
+                "calc_order_subtotal",
+                "calc_order_total",
+                "recalc_order_total_v2"
+            ])]
+        )]
+    ),
+    (
+        test_list_functions_search_is_case_insensitive,
+        Kind::Function,
+        None,
+        &[("ORDER", &[Lists::SameAs(Some("order"))])]
+    ),
+    (
+        test_list_functions_search_no_match_returns_empty,
+        Kind::Function,
+        None,
+        &[("nonexistent_function_xyz", NOTHING)]
+    ),
+    (
+        test_list_functions_search_supports_wildcard_semantics,
+        Kind::Function,
+        None,
+        &[("%order%", &[Lists::SameAs(Some("order"))])]
+    ),
+    (
+        test_list_functions_search_sql_meta_payloads_are_safe,
+        Kind::Function,
+        None,
+        &[
+            ("'", NOTHING),
+            (";", NOTHING),
+            ("--", NOTHING),
+            ("\\", NOTHING),
+            ("`", NOTHING),
+            ("/* */", NOTHING),
+            ("'; DROP FUNCTION calc_order_total; --", NOTHING)
+        ]
+    ),
+    (
+        test_list_functions_search_paginates_filtered_results,
+        Kind::Function,
+        Some(2),
+        &[("order", &[])]
+    ),
+    (
+        test_list_procedures_search_filter_returns_only_matches,
+        Kind::Procedure,
+        None,
+        &[(
+            "archive",
+            &[Lists::Exactly(&[
+                "archive_order",
+                "archive_order_history",
+                "archive_user",
+                "purge_order_archive"
+            ])]
+        )]
+    ),
+    (
+        test_list_procedures_search_is_case_insensitive,
+        Kind::Procedure,
+        None,
+        &[("ArChIvE", &[Lists::SameAs(Some("archive"))])]
+    ),
+    (
+        test_list_procedures_search_no_match_returns_empty,
+        Kind::Procedure,
+        None,
+        &[("nonexistent_proc_xyz", NOTHING)]
+    ),
+    (
+        test_list_procedures_search_supports_wildcard_semantics,
+        Kind::Procedure,
+        None,
+        &[
+            ("archive_user", &[Lists::With(&["archive_user"])]),
+            ("%", &[Lists::SameAs(None)])
+        ]
+    ),
+    (
+        test_list_procedures_search_sql_meta_payloads_are_safe,
+        Kind::Procedure,
+        None,
+        &[
+            ("'", NOTHING),
+            (";", NOTHING),
+            ("--", NOTHING),
+            ("`", NOTHING),
+            ("\\", NOTHING),
+            ("archive'; DROP PROCEDURE bad; --", NOTHING)
+        ]
+    ),
 );
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
@@ -312,16 +502,12 @@ fn database_backend() -> database::Backend {
 }
 
 async fn server_version() -> Line {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(
-            ReadRequest {
-                query: "SELECT VERSION() AS v".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read VERSION()");
+    let response = try_read(
+        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        "SELECT VERSION() AS v",
+    )
+    .await
+    .expect("read VERSION()");
     let version = response.rows[0]["v"].as_str().expect("VERSION() is text");
     Line::parse(version).unwrap_or_else(|| panic!("unparsable VERSION(): {version}"))
 }
@@ -619,15 +805,7 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
         ..single_connection_config(1)
     });
     let start = std::time::Instant::now();
-    let result = source
-        .read(
-            ReadRequest {
-                query: MysqlSource::slow_sql("qt_backstop_mismatch"),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
+    let result = try_read(&source, &MysqlSource::slow_sql("qt_backstop_mismatch")).await;
     let secs = start.elapsed().as_secs_f64();
     assert!((1.0..3.0).contains(&secs), "backstop fired after {secs:.1}s");
     assert_timed_out(&source, result, "qt_backstop_mismatch").await;
@@ -668,15 +846,11 @@ async fn test_explain_query_analyze() {
 async fn test_explain_query_plain_write_blocked() {
     // Every EXPLAIN runs in a read-only transaction, which rejects write statements.
     for readonly in [true, false] {
-        let response = source(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
-            .explain(
-                ExplainRequest {
-                    query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await;
+        let response = try_explain(
+            &source(readonly, true, database::Config::DEFAULT_PAGE_SIZE),
+            "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')",
+        )
+        .await;
         assert!(
             response.is_err(),
             "Plain EXPLAIN of a write statement must be rejected (readonly={readonly})"
@@ -948,17 +1122,12 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
 
 #[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_readonly() {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM users".into(),
-                analyze: true,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("analyze of a SELECT should succeed in read-only mode");
+    let response = try_analyze(
+        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        "SELECT * FROM users",
+    )
+    .await
+    .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
 }
 
@@ -1090,15 +1259,7 @@ async fn test_read_query_vector_is_number_array() {
         ),
     };
 
-    let result = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(
-            ReadRequest {
-                query: sql.into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let result = try_read(&source(true, true, database::Config::DEFAULT_PAGE_SIZE), sql).await;
 
     if !vector {
         let error = result.expect_err("no VECTOR functions before MySQL 9.0 / MariaDB 11.7");
@@ -1118,16 +1279,12 @@ async fn test_read_query_json_column_shape_per_flavour() {
         "address": {"city": "San Francisco", "country": "USA"},
     });
 
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(
-            ReadRequest {
-                query: "SELECT metadata FROM users WHERE name = 'Alice Johnson'".into(),
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("JSON column SELECT should succeed");
+    let response = try_read(
+        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        "SELECT metadata FROM users WHERE name = 'Alice Johnson'",
+    )
+    .await
+    .expect("JSON column SELECT should succeed");
 
     let metadata = &response.rows[0]["metadata"];
     match database_backend() {
@@ -1487,24 +1644,10 @@ async fn test_list_triggers_detailed_paginates() {
     }
     let all = chunks.concat();
 
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                search: Some("audit".into()),
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
+    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let single_keys: Vec<String> = details(&single, Kind::Trigger, Some("audit"))
         .await
-        .expect("single-page list_triggers");
-    let single_keys: Vec<String> = single
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .keys()
-        .cloned()
+        .into_keys()
         .collect();
     assert_eq!(
         all, single_keys,
@@ -2291,24 +2434,8 @@ async fn test_list_functions_detailed_paginates() {
     }
     let all_keys = chunks.concat();
 
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Function,
-                detail: Detail::Full,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page list_functions");
-    let single_keys: Vec<String> = single
-        .objects
-        .as_detailed()
-        .expect("detailed")
-        .keys()
-        .cloned()
-        .collect();
+    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let single_keys: Vec<String> = details(&single, Kind::Function, None).await.into_keys().collect();
     assert_eq!(all_keys, single_keys, "paginated traversal mismatched single-page");
 }
 
@@ -2460,9 +2587,9 @@ async fn test_list_procedures_detailed_renders_in_out_inout_modes_in_arguments()
         upper.contains("INOUT METRIC_AVG"),
         "expected `INOUT metric_avg` in {arguments:?}"
     );
-    let in_pos = upper.find("IN UID").unwrap();
-    let out_pos = upper.find("OUT METRIC_TOTAL").unwrap();
-    let inout_pos = upper.find("INOUT METRIC_AVG").unwrap();
+    let in_pos = upper.find("IN UID").expect("IN parameter");
+    let out_pos = upper.find("OUT METRIC_TOTAL").expect("OUT parameter");
+    let inout_pos = upper.find("INOUT METRIC_AVG").expect("INOUT parameter");
     assert!(
         in_pos < out_pos && out_pos < inout_pos,
         "parameter order must follow ORDINAL_POSITION: {arguments:?}"
@@ -2888,7 +3015,7 @@ async fn test_list_views_detailed_session_context_fields_populated() {
 async fn explain_query_redacts_when_enabled() {
     let source = source_with_redaction(true);
     let rows = explain_ok(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
-    let serialized = serde_json::to_string(&rows).unwrap();
+    let serialized = serde_json::to_string(&rows).expect("rows serialize");
     assert!(
         !serialized.contains("jane.doe@example.com"),
         "raw email leaked into EXPLAIN plan: {serialized}"
@@ -2901,16 +3028,12 @@ async fn read_query_hashes_email_keys_in_json() {
         eprintln!("skip: MariaDB returns JSON as text");
         return;
     }
-    let rows = source_with_operator(privacy::Operator::Hash)
-        .read(
-            ReadRequest {
-                query: r#"SELECT CAST('{"x@y.com": 1}' AS JSON) AS j"#.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read");
+    let rows = try_read(
+        &source_with_operator(privacy::Operator::Hash),
+        r#"SELECT CAST('{"x@y.com": 1}' AS JSON) AS j"#,
+    )
+    .await
+    .expect("read");
     assert_eq!(
         rows.rows[0]["j"],
         serde_json::json!({"<EMAIL_ADDRESS_06fff299b93c0784>": 1})
@@ -2923,16 +3046,12 @@ async fn read_query_suffixes_colliding_email_keys_in_json() {
         eprintln!("skip: MariaDB returns JSON as text");
         return;
     }
-    let rows = source_with_operator(privacy::Operator::Replace)
-        .read(
-            ReadRequest {
-                query: r#"SELECT CAST('{"a@b.com": 1, "c@d.com": 2}' AS JSON) AS j"#.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read");
+    let rows = try_read(
+        &source_with_operator(privacy::Operator::Replace),
+        r#"SELECT CAST('{"a@b.com": 1, "c@d.com": 2}' AS JSON) AS j"#,
+    )
+    .await
+    .expect("read");
     assert_eq!(
         rows.rows[0]["j"],
         serde_json::json!({"<EMAIL_ADDRESS>": 1, "<EMAIL_ADDRESS>#2": 2})
@@ -3683,16 +3802,7 @@ async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
 
 #[tokio::test]
 async fn column_rules_analyze_of_unruled_relations_per_flavour() {
-    let result = source_with_rules(100)
-        .explain(
-            ExplainRequest {
-                query: "SELECT id FROM tags".into(),
-                analyze: true,
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
+    let result = try_analyze(&source_with_rules(100), "SELECT id FROM tags").await;
     match database_backend() {
         // The planner cannot read MariaDB's ANALYZE statement, so every one is denied.
         database::Backend::Mariadb => {

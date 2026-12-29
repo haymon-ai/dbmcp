@@ -134,7 +134,7 @@ fn source_with_rules(page_size: u16) -> SqliteSource {
 }
 
 shared_tests!(
-    SqliteSource;
+    SqliteSource,
     test_write_query_insert_and_verify,
     test_write_query_invalid_sql,
     test_write_query_delete,
@@ -197,24 +197,83 @@ shared_tests!(
 );
 
 search_tests!(
-    SqliteSource;
-    test_list_tables_search_filter_returns_only_matches: Table, None,
-        &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])]), ("PoSt", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])];
-    test_list_tables_search_no_match_returns_empty: Table, None, &[("zzznosuch", NOTHING)];
-    test_list_tables_search_supports_wildcard_semantics: Table, None,
-        &[("p_sts", &[Lists::With(&["posts"]), Lists::Without(&["post_tags"])])];
-    test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'; DROP TABLE users; --", NOTHING)];
-    test_list_tables_search_paginates_filtered_results: Table, Some(1), &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])];
-    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
-        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])];
-    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_xyz", NOTHING)];
-    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
-        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\"", NOTHING), ("/* */", NOTHING), ("'; DROP TABLE users; --", NOTHING)];
-    test_list_triggers_search_paginates_filtered_results: Trigger, Some(2),
-        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])];
+    SqliteSource,
+    (
+        test_list_tables_search_filter_returns_only_matches,
+        Kind::Table,
+        None,
+        &[
+            ("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])]),
+            ("PoSt", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])
+        ]
+    ),
+    (
+        test_list_tables_search_no_match_returns_empty,
+        Kind::Table,
+        None,
+        &[("zzznosuch", NOTHING)]
+    ),
+    (
+        test_list_tables_search_supports_wildcard_semantics,
+        Kind::Table,
+        None,
+        &[("p_sts", &[Lists::With(&["posts"]), Lists::Without(&["post_tags"])])]
+    ),
+    (
+        test_list_tables_search_sql_meta_payloads_are_safe,
+        Kind::Table,
+        None,
+        &[("'; DROP TABLE users; --", NOTHING)]
+    ),
+    (
+        test_list_tables_search_paginates_filtered_results,
+        Kind::Table,
+        Some(1),
+        &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])]
+    ),
+    (
+        test_list_triggers_search_filter_returns_only_matches,
+        Kind::Trigger,
+        None,
+        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])]
+    ),
+    (
+        test_list_triggers_search_is_case_insensitive,
+        Kind::Trigger,
+        None,
+        &[("AUDIT", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_no_match_returns_empty,
+        Kind::Trigger,
+        None,
+        &[("nonexistent_xyz", NOTHING)]
+    ),
+    (
+        test_list_triggers_search_supports_wildcard_semantics,
+        Kind::Trigger,
+        None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_sql_meta_payloads_are_safe,
+        Kind::Trigger,
+        None,
+        &[
+            ("'", NOTHING),
+            (";", NOTHING),
+            ("--", NOTHING),
+            ("\"", NOTHING),
+            ("/* */", NOTHING),
+            ("'; DROP TABLE users; --", NOTHING)
+        ]
+    ),
+    (
+        test_list_triggers_search_paginates_filtered_results,
+        Kind::Trigger,
+        Some(2),
+        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])]
+    ),
 );
 
 fn base_db_config(readonly: bool) -> database::Config {
@@ -286,8 +345,8 @@ async fn test_read_query_timeout_argument() {
     });
     let request = |timeout| ReadRequest {
         query: "SELECT 1 AS value".into(),
-        cursor: None,
         timeout: Some(timeout),
+        ..Default::default()
     };
 
     let response = source.read(request(1)).await;
@@ -394,15 +453,9 @@ async fn test_read_query_explain_write_blocked() {
         "EXPLAIN DELETE FROM users WHERE id < 0",
         "EXPLAIN QUERY PLAN DELETE FROM users WHERE id < 0",
     ] {
-        let request = ReadRequest {
-            query: sql.into(),
-            cursor: None,
-            timeout: None,
-        };
         let err_msg = format!(
             "{}",
-            source
-                .read(request)
+            try_read(&source, sql)
                 .await
                 .expect_err("Expected EXPLAIN write to be blocked")
         );
@@ -412,12 +465,8 @@ async fn test_read_query_explain_write_blocked() {
         );
     }
 
-    let request = ReadRequest {
-        query: "EXPLAIN QUERY PLAN SELECT * FROM users".into(),
-        cursor: None,
-        timeout: None,
-    };
-    assert!(source.read(request).await.is_ok(), "EXPLAIN of a read must still work");
+    let plan = try_read(&source, "EXPLAIN QUERY PLAN SELECT * FROM users").await;
+    assert!(plan.is_ok(), "EXPLAIN of a read must still work");
 }
 
 #[tokio::test]
@@ -593,9 +642,15 @@ async fn test_list_tables_detailed_returns_full_metadata_for_posts() {
         names.contains(&"posts_published_idx"),
         "secondary index present: {names:?}"
     );
-    let unique_idx = indexes.iter().find(|i| i["name"] == "posts_user_title_uidx").unwrap();
+    let unique_idx = indexes
+        .iter()
+        .find(|i| i["name"] == "posts_user_title_uidx")
+        .expect("unique index is listed");
     assert_eq!(unique_idx["unique"], true);
-    let secondary_idx = indexes.iter().find(|i| i["name"] == "posts_published_idx").unwrap();
+    let secondary_idx = indexes
+        .iter()
+        .find(|i| i["name"] == "posts_published_idx")
+        .expect("secondary index is listed");
     assert_eq!(secondary_idx["unique"], false);
     assert_eq!(secondary_idx["primary"], false);
 }

@@ -166,7 +166,7 @@ fn source_with_rules(page_size: u16) -> PostgresSource {
 }
 
 shared_tests!(
-    PostgresSource;
+    PostgresSource,
     test_write_query_insert_and_verify,
     test_write_query_invalid_sql,
     test_write_query_delete,
@@ -202,7 +202,10 @@ shared_tests!(
     test_list_tables_respects_configured_page_size,
     test_lists_tables_cross_database,
     test_list_tables_omitted_database_falls_back_to_default,
-    test_list_tables_detailed_with_search_only_fetches_filtered_subset("order", &["erp_orders", "order_items", "orders"]),
+    test_list_tables_detailed_with_search_only_fetches_filtered_subset(
+        "order",
+        &["erp_orders", "order_items", "orders"]
+    ),
     test_list_tables_detailed_values_have_no_redundant_name_field("order"),
     test_list_tables_detailed_paginates("order", &["erp_orders", "order_items", "orders"]),
     test_list_tables_detailed_key_order_matches_brief_order("order"),
@@ -245,74 +248,260 @@ shared_tests!(
 );
 
 search_tests!(
-    PostgresSource;
-    test_list_tables_search_filter_returns_only_matches: Table, None, &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
-    test_list_tables_search_is_case_insensitive: Table, None, &[("ORDER", &[Lists::SameAs(Some("order"))])];
-    test_list_tables_search_no_match_returns_empty: Table, None, &[("nonexistent_concept_xyz", NOTHING)];
-    test_list_tables_search_supports_wildcard_semantics: Table, None, &[("_rder", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
-    test_list_tables_search_sql_meta_payloads_are_safe: Table, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_tables_search_paginates_filtered_results: Table, Some(2), &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])];
-    test_list_views_search_filter_returns_only_matches: View, None, &[("active", &[Lists::Exactly(&["active_orders", "active_users"])])];
-    test_list_views_search_is_case_insensitive: View, None, &[("ACTIVE", &[Lists::SameAs(Some("active"))])];
-    test_list_views_search_no_match_returns_empty: View, None, &[("nonexistent_view_xyz", NOTHING)];
-    test_list_views_search_supports_wildcard_semantics: View, None,
-        &[("active%users", &[Lists::Exactly(&["active_users"])]), ("a_chived", &[Lists::With(&["archived_orders"])])];
-    test_list_views_search_sql_meta_payloads_are_safe: View, None, &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_views_search_paginates_filtered_results: View, Some(1), &[("active", &[])];
-    test_list_triggers_search_filter_returns_only_matches: Trigger, None,
-        &[("audit", &[Lists::Exactly(&["orders_audit_trigger"])])];
-    test_list_triggers_search_is_case_insensitive: Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_no_match_returns_empty: Trigger, None, &[("nonexistent_trigger_xyz", NOTHING)];
-    test_list_triggers_search_supports_wildcard_semantics: Trigger, None,
-        &[("%audit%", &[Lists::SameAs(Some("audit"))])];
-    test_list_triggers_search_sql_meta_payloads_are_safe: Trigger, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_triggers_search_paginates_filtered_results: Trigger, Some(1), &[("before", &[])];
-    test_list_functions_search_filter_returns_only_matches: Function, None,
-        &[("calc_order", &[Lists::Exactly(&["calc_order_subtotal", "calc_order_total", "calc_order_total"])])];
-    test_list_functions_search_is_case_insensitive: Function, None,
-        &[("CALC_ORDER", &[Lists::SameAs(Some("calc_order"))])];
-    test_list_functions_search_no_match_returns_empty: Function, None, &[("nonexistent_function_xyz", NOTHING)];
-    test_list_functions_search_supports_wildcard_semantics: Function, None,
-        &[("c_lc", &[Lists::Containing("calc")])];
-    test_list_functions_search_sql_meta_payloads_are_safe: Function, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_functions_search_paginates_filtered_results: Function, Some(1), &[("calc_order", &[])];
-    test_list_procedures_search_filter_returns_only_matches: Procedure, None,
-        &[("archive_order", &[Lists::Exactly(&["archive_order", "archive_order_history", "archive_order_history"])])];
-    test_list_procedures_search_is_case_insensitive: Procedure, None,
-        &[("ARCHIVE_ORDER", &[Lists::SameAs(Some("archive_order"))])];
-    test_list_procedures_search_no_match_returns_empty: Procedure, None, &[("nonexistent_procedure_xyz", NOTHING)];
-    test_list_procedures_search_supports_wildcard_semantics: Procedure, None,
-        &[("a_chive", &[Lists::Containing("archive")])];
-    test_list_procedures_search_sql_meta_payloads_are_safe: Procedure, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_procedures_search_paginates_filtered_results: Procedure, Some(1), &[("archive_order", &[])];
-    test_list_materialized_views_search_filter_returns_only_matches: MaterializedView, None,
-        &[("orders", &[Lists::Exactly(&["mv_archived_orders", "mv_orders_by_region", "mv_recent_orders"])])];
-    test_list_materialized_views_search_is_case_insensitive: MaterializedView, None,
-        &[("ORDERS", &[Lists::SameAs(Some("orders"))])];
-    test_list_materialized_views_search_no_match_returns_empty: MaterializedView, None,
-        &[("zzznomatchxyz", NOTHING)];
-    test_list_materialized_views_search_supports_wildcard_semantics: MaterializedView, None,
-        &[("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]), ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])])];
-    test_list_materialized_views_search_sql_meta_payloads_are_safe: MaterializedView, None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)];
-    test_list_materialized_views_search_paginates_filtered_results: MaterializedView, Some(1), &[("orders", &[])];
+    PostgresSource,
+    (
+        test_list_tables_search_filter_returns_only_matches,
+        Kind::Table,
+        None,
+        &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
+    ),
+    (
+        test_list_tables_search_is_case_insensitive,
+        Kind::Table,
+        None,
+        &[("ORDER", &[Lists::SameAs(Some("order"))])]
+    ),
+    (
+        test_list_tables_search_no_match_returns_empty,
+        Kind::Table,
+        None,
+        &[("nonexistent_concept_xyz", NOTHING)]
+    ),
+    (
+        test_list_tables_search_supports_wildcard_semantics,
+        Kind::Table,
+        None,
+        &[("_rder", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
+    ),
+    (
+        test_list_tables_search_sql_meta_payloads_are_safe,
+        Kind::Table,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_tables_search_paginates_filtered_results,
+        Kind::Table,
+        Some(2),
+        &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
+    ),
+    (
+        test_list_views_search_filter_returns_only_matches,
+        Kind::View,
+        None,
+        &[("active", &[Lists::Exactly(&["active_orders", "active_users"])])]
+    ),
+    (
+        test_list_views_search_is_case_insensitive,
+        Kind::View,
+        None,
+        &[("ACTIVE", &[Lists::SameAs(Some("active"))])]
+    ),
+    (
+        test_list_views_search_no_match_returns_empty,
+        Kind::View,
+        None,
+        &[("nonexistent_view_xyz", NOTHING)]
+    ),
+    (
+        test_list_views_search_supports_wildcard_semantics,
+        Kind::View,
+        None,
+        &[
+            ("active%users", &[Lists::Exactly(&["active_users"])]),
+            ("a_chived", &[Lists::With(&["archived_orders"])])
+        ]
+    ),
+    (
+        test_list_views_search_sql_meta_payloads_are_safe,
+        Kind::View,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_views_search_paginates_filtered_results,
+        Kind::View,
+        Some(1),
+        &[("active", &[])]
+    ),
+    (
+        test_list_triggers_search_filter_returns_only_matches,
+        Kind::Trigger,
+        None,
+        &[("audit", &[Lists::Exactly(&["orders_audit_trigger"])])]
+    ),
+    (
+        test_list_triggers_search_is_case_insensitive,
+        Kind::Trigger,
+        None,
+        &[("AUDIT", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_no_match_returns_empty,
+        Kind::Trigger,
+        None,
+        &[("nonexistent_trigger_xyz", NOTHING)]
+    ),
+    (
+        test_list_triggers_search_supports_wildcard_semantics,
+        Kind::Trigger,
+        None,
+        &[("%audit%", &[Lists::SameAs(Some("audit"))])]
+    ),
+    (
+        test_list_triggers_search_sql_meta_payloads_are_safe,
+        Kind::Trigger,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_triggers_search_paginates_filtered_results,
+        Kind::Trigger,
+        Some(1),
+        &[("before", &[])]
+    ),
+    (
+        test_list_functions_search_filter_returns_only_matches,
+        Kind::Function,
+        None,
+        &[(
+            "calc_order",
+            &[Lists::Exactly(&[
+                "calc_order_subtotal",
+                "calc_order_total",
+                "calc_order_total"
+            ])]
+        )]
+    ),
+    (
+        test_list_functions_search_is_case_insensitive,
+        Kind::Function,
+        None,
+        &[("CALC_ORDER", &[Lists::SameAs(Some("calc_order"))])]
+    ),
+    (
+        test_list_functions_search_no_match_returns_empty,
+        Kind::Function,
+        None,
+        &[("nonexistent_function_xyz", NOTHING)]
+    ),
+    (
+        test_list_functions_search_supports_wildcard_semantics,
+        Kind::Function,
+        None,
+        &[("c_lc", &[Lists::Containing("calc")])]
+    ),
+    (
+        test_list_functions_search_sql_meta_payloads_are_safe,
+        Kind::Function,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_functions_search_paginates_filtered_results,
+        Kind::Function,
+        Some(1),
+        &[("calc_order", &[])]
+    ),
+    (
+        test_list_procedures_search_filter_returns_only_matches,
+        Kind::Procedure,
+        None,
+        &[(
+            "archive_order",
+            &[Lists::Exactly(&[
+                "archive_order",
+                "archive_order_history",
+                "archive_order_history"
+            ])]
+        )]
+    ),
+    (
+        test_list_procedures_search_is_case_insensitive,
+        Kind::Procedure,
+        None,
+        &[("ARCHIVE_ORDER", &[Lists::SameAs(Some("archive_order"))])]
+    ),
+    (
+        test_list_procedures_search_no_match_returns_empty,
+        Kind::Procedure,
+        None,
+        &[("nonexistent_procedure_xyz", NOTHING)]
+    ),
+    (
+        test_list_procedures_search_supports_wildcard_semantics,
+        Kind::Procedure,
+        None,
+        &[("a_chive", &[Lists::Containing("archive")])]
+    ),
+    (
+        test_list_procedures_search_sql_meta_payloads_are_safe,
+        Kind::Procedure,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_procedures_search_paginates_filtered_results,
+        Kind::Procedure,
+        Some(1),
+        &[("archive_order", &[])]
+    ),
+    (
+        test_list_materialized_views_search_filter_returns_only_matches,
+        Kind::MaterializedView,
+        None,
+        &[(
+            "orders",
+            &[Lists::Exactly(&[
+                "mv_archived_orders",
+                "mv_orders_by_region",
+                "mv_recent_orders"
+            ])]
+        )]
+    ),
+    (
+        test_list_materialized_views_search_is_case_insensitive,
+        Kind::MaterializedView,
+        None,
+        &[("ORDERS", &[Lists::SameAs(Some("orders"))])]
+    ),
+    (
+        test_list_materialized_views_search_no_match_returns_empty,
+        Kind::MaterializedView,
+        None,
+        &[("zzznomatchxyz", NOTHING)]
+    ),
+    (
+        test_list_materialized_views_search_supports_wildcard_semantics,
+        Kind::MaterializedView,
+        None,
+        &[
+            ("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]),
+            ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])])
+        ]
+    ),
+    (
+        test_list_materialized_views_search_sql_meta_payloads_are_safe,
+        Kind::MaterializedView,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
+    ),
+    (
+        test_list_materialized_views_search_paginates_filtered_results,
+        Kind::MaterializedView,
+        Some(1),
+        &[("orders", &[])]
+    ),
 );
 
 /// Reads the server's `server_version_num`, for example `180001`.
 async fn server_version_num() -> i64 {
-    let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .read(
-            ReadRequest {
-                query: "SELECT current_setting('server_version_num')::int AS v".into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read server_version_num");
+    let response = try_read(
+        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        "SELECT current_setting('server_version_num')::int AS v",
+    )
+    .await
+    .expect("read server_version_num");
     response.rows[0]["v"].as_i64().expect("server_version_num is a number")
 }
 
@@ -467,15 +656,7 @@ async fn test_server_timeout_mapped_under_zero_on_read() {
         ..single_connection_config(0)
     });
 
-    let result = source
-        .read(
-            ReadRequest {
-                query: PostgresSource::slow_sql("qt_mapped_zero_read"),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
+    let result = try_read(&source, &PostgresSource::slow_sql("qt_mapped_zero_read")).await;
     assert_timed_out(&source, result, "qt_mapped_zero_read").await;
 }
 
@@ -987,19 +1168,10 @@ async fn test_list_triggers_detailed_paginates() {
     }
     let all = chunks.concat();
 
-    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
-        .objects(
-            ObjectsRequest {
-                kind: ObjectKind::Trigger,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("single-page brief");
+    let single = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
     assert_eq!(
         all,
-        single.objects.as_brief().expect("brief").to_vec(),
+        names(&single, Kind::Trigger, None).await,
         "paginated detailed traversal must walk every trigger in brief order"
     );
 }
@@ -1674,7 +1846,7 @@ async fn write_query_redacts_returning_clause() {
 async fn explain_analyze_redacts_plan_text() {
     let source = source_with_redaction(true);
     let rows = analyze_ok(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
-    let serialized = serde_json::to_string(&rows).unwrap();
+    let serialized = serde_json::to_string(&rows).expect("rows serialize");
     assert!(
         !serialized.contains("jane.doe@example.com"),
         "raw email leaked into EXPLAIN plan: {serialized}"
@@ -1683,16 +1855,12 @@ async fn explain_analyze_redacts_plan_text() {
 
 #[tokio::test]
 async fn read_query_hashes_email_keys_in_json_and_jsonb() {
-    let rows = source_with_operator(privacy::Operator::Hash)
-        .read(
-            ReadRequest {
-                query: r#"SELECT '{"x@y.com": 1}'::json AS j, '{"x@y.com": 1}'::jsonb AS jb"#.into(),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect("read");
+    let rows = try_read(
+        &source_with_operator(privacy::Operator::Hash),
+        r#"SELECT '{"x@y.com": 1}'::json AS j, '{"x@y.com": 1}'::jsonb AS jb"#,
+    )
+    .await
+    .expect("read");
     let expected = serde_json::json!({"<EMAIL_ADDRESS_06fff299b93c0784>": 1});
     assert_eq!(rows.rows[0]["j"], expected);
     assert_eq!(rows.rows[0]["jb"], expected);

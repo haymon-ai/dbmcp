@@ -466,7 +466,7 @@ pub fn has_key(value: &Value, key: &str) -> bool {
 
 /// Generates one `#[tokio::test]` per check of this module, under the check's name.
 macro_rules! shared_tests {
-    ($backend:ty; $($name:ident $(($($argument:expr),* $(,)?))?),* $(,)?) => {$(
+    ($backend:ty, $($name:ident $(($($argument:expr),* $(,)?))?),* $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
             $crate::shared::$name::<$backend>($($($argument),*)?).await;
@@ -498,10 +498,10 @@ pub const NOTHING: &[Lists] = &[Lists::Exactly(&[])];
 
 /// Generates one `#[tokio::test]` per row; each row is a call of [`search`].
 macro_rules! search_tests {
-    ($backend:ty; $($name:ident: $kind:ident, $page_size:expr, $rows:expr;)*) => {$(
+    ($backend:ty, $(($name:ident, $kind:expr, $page_size:expr, $rows:expr $(,)?)),* $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
-            $crate::shared::search::<$backend>($crate::shared::Kind::$kind, $page_size, $rows).await;
+            $crate::shared::search::<$backend>($kind, $page_size, $rows).await;
         }
     )*};
 }
