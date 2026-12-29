@@ -1,4 +1,7 @@
-//! Calls and fixtures the backend suites share, written once against [`Backend`].
+//! Calls, fixtures and checks the backend suites share, written once against [`Backend`].
+//!
+//! A check is a generic `async fn` named as the test it backs; [`shared_tests`]
+//! gives each suite one `#[tokio::test]` per check.
 #![allow(dead_code, reason = "each suite runs a part of the checks")]
 
 use dbmcp_backend::ToolError;
@@ -70,6 +73,18 @@ pub trait Fixture: Backend + Sized {
 
     /// The rules of [`source_with_rules`].
     fn rules() -> Vec<privacy::ColumnRule>;
+
+    /// A read of five rows that fails at the fourth.
+    const LATE_ERROR: &'static str;
+}
+
+/// What only the backends with a server have.
+pub trait Server: Fixture {
+    /// A read that runs far longer than any test timeout, tagged by `marker`.
+    fn slow_sql(marker: &str) -> String;
+
+    /// Polls a second connection until no statement tagged `marker` runs.
+    async fn assert_statement_gone(marker: &str);
 }
 
 pub fn built_privacy(config: Option<&privacy::Config>) -> Privacy {
@@ -98,6 +113,19 @@ pub fn source<B: Fixture>(readonly: bool, pinned: bool, page_size: u16) -> B {
         page_size,
         ..B::config(readonly, pinned)
     })
+}
+
+pub fn single_connection_config<B: Fixture>(query_timeout: u64) -> database::Config {
+    database::Config {
+        query_timeout,
+        max_pool_size: 1,
+        connection_timeout: Some(5),
+        ..B::config(false, true)
+    }
+}
+
+pub fn single_connection_source<B: Fixture>(query_timeout: u64) -> B {
+    source_with(&single_connection_config::<B>(query_timeout))
 }
 
 pub fn replace_privacy(on: bool) -> Option<privacy::Config> {
@@ -232,6 +260,22 @@ pub async fn try_explain(source: &impl Backend, sql: &str) -> Result<ExplainResp
     source.explain(request).await
 }
 
+/// The plan rows of an `explain` that runs the statement.
+pub async fn analyze_ok(source: &impl Backend, sql: &str) -> Vec<Value> {
+    let explained = try_analyze(source, sql).await;
+    explained.unwrap_or_else(|error| panic!("{sql}: {error}")).rows
+}
+
+pub async fn try_analyze(source: &impl Backend, sql: &str) -> Result<ExplainResponse, ToolError> {
+    let query = sql.into();
+    let request = ExplainRequest {
+        query,
+        analyze: true,
+        ..Default::default()
+    };
+    source.explain(request).await
+}
+
 pub async fn listed(source: &impl Backend, request: Listing) -> ListObjectsResponse {
     let context = format!("{request:?}");
     let listed = source.objects(request).await;
@@ -330,4 +374,413 @@ pub async fn detail_pages(source: &impl Backend, kind: Kind, search: Option<&str
         (vec![objects.keys().cloned().collect()], page.next_cursor)
     })
     .await
+}
+
+/// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
+pub async fn assert_timed_out<B: Server, T>(source: &B, result: Result<T, ToolError>, marker: &str) {
+    let err = result.map(|_| ()).expect_err("statement times out");
+    assert!(
+        err.to_string().contains("timed out"),
+        "Expected timeout message, got: {err}"
+    );
+    B::assert_statement_gone(marker).await;
+    read_ok(source, "SELECT 1 AS one").await;
+}
+
+/// Collected ids of `query` paged two rows at a time.
+pub async fn collect_paged_ids<B: Fixture>(query: &str) -> Vec<i64> {
+    let source = source::<B>(false, true, 2);
+    let rows = all_rows(&source, query).await;
+    rows.iter()
+        .map(|row| row["id"].as_i64().expect("id is integer"))
+        .collect()
+}
+
+/// Pages through `query`, whose two output columns are both named `id`.
+pub async fn assert_duplicate_names_page<B: Fixture>(query: &str) {
+    let source = source::<B>(false, true, 2);
+    let rows = all_rows(&source, query).await;
+    assert_eq!(rows.len(), 3, "input = {query:?}");
+    for row in &rows {
+        let keys: Vec<&String> = row.as_object().expect("row is an object").keys().collect();
+        assert_eq!(keys, ["id"], "input = {query:?}");
+    }
+}
+
+pub async fn ruled_read(source: &impl Backend, query: &str) -> Result<Vec<Value>, ToolError> {
+    source.read(query).await.map(|response| response.rows)
+}
+
+/// Generates one `#[tokio::test]` per check of this module, under the check's name.
+macro_rules! shared_tests {
+    ($backend:ty; $($name:ident $(($($argument:expr),* $(,)?))?),* $(,)?) => {$(
+        #[tokio::test]
+        async fn $name() {
+            $crate::shared::$name::<$backend>($($($argument),*)?).await;
+        }
+    )*};
+}
+pub(crate) use shared_tests;
+
+pub async fn test_write_query_insert_and_verify<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')",
+    )
+    .await;
+
+    let rows = rows(&source, "SELECT name FROM users WHERE email = 'write@test.com'").await;
+    let arr = &rows;
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["name"], "WriteTest");
+
+    write_ok(&source, "DELETE FROM users WHERE email = 'write@test.com'").await;
+}
+
+pub async fn test_write_query_invalid_sql<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = try_write(&source, "NOT VALID SQL AT ALL").await;
+    assert!(response.is_err(), "Expected error for invalid SQL in write_query");
+}
+
+pub async fn test_write_query_delete<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')",
+    )
+    .await;
+
+    write_ok(&source, "DELETE FROM users WHERE email = 'delete@test.com'").await;
+
+    let rows = rows(&source, "SELECT * FROM users WHERE email = 'delete@test.com'").await;
+    let arr = &rows;
+    assert!(arr.is_empty(), "Row should be deleted");
+}
+
+pub async fn write_query_redacts_when_enabled<B: Fixture>() {
+    let source = source_with_redaction::<B>(true);
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')",
+    )
+    .await;
+
+    let rows = rows(&source, "SELECT email FROM users WHERE name = 'PIIWrite'").await;
+    assert_eq!(rows[0]["email"], "<EMAIL_ADDRESS>");
+
+    write_ok(
+        &source_with_redaction::<B>(false),
+        "DELETE FROM users WHERE name = 'PIIWrite'",
+    )
+    .await;
+}
+
+pub async fn write_query_response_cap_counts_returned_rows_it_drops<B: Fixture>() {
+    let source = source_with_caps::<B>(0, 12, false);
+    let response = write_ok(
+        &source,
+        "UPDATE users SET name = name WHERE id IN (1, 2, 3) RETURNING id",
+    )
+    .await;
+    assert_eq!(response.rows.len(), 1);
+    assert_eq!(response.rows_affected, 3);
+    assert!(response.truncation.truncated);
+    assert_eq!(response.truncation.rows_omitted, Some(2));
+}
+
+pub async fn test_write_query_update<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')",
+    )
+    .await;
+
+    write_ok(
+        &source,
+        "UPDATE users SET name = 'After' WHERE email = 'update@test.com'",
+    )
+    .await;
+
+    let rows = rows(&source, "SELECT name FROM users WHERE email = 'update@test.com'").await;
+    let arr = &rows;
+    assert_eq!(arr[0]["name"], "After");
+
+    write_ok(&source, "DELETE FROM users WHERE email = 'update@test.com'").await;
+}
+
+pub async fn test_explain_query_select<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = explain_ok(&source, "SELECT * FROM users").await;
+    let plan = &response;
+    assert!(!plan.is_empty(), "Expected non-empty execution plan");
+}
+
+pub async fn test_executes_sql<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(&source, "SELECT * FROM users ORDER BY id").await;
+    assert_eq!(response.len(), 3, "Expected 3 users, got {}", response.len());
+}
+
+pub async fn test_read_query_with_comments<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(&source, "/* fetch users */ SELECT * FROM users ORDER BY id").await;
+    let rows = &response;
+    assert_eq!(rows.len(), 3, "Comment-prefixed SELECT should work");
+}
+
+pub async fn test_read_query_with_line_comment<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(&source, "-- get users\nSELECT * FROM users ORDER BY id").await;
+    let rows = &response;
+    assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
+}
+
+pub async fn test_executes_sql_cross_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(&In(&source, "analytics"), "SELECT * FROM events ORDER BY id").await;
+    assert_eq!(response.len(), 2, "Expected 2 events, got {}", response.len());
+}
+
+pub async fn test_explain_query_timeout_above_cap_is_rejected<B: Fixture>() {
+    let source = source_with::<B>(&database::Config {
+        query_timeout: 3,
+        max_query_timeout: 10,
+        ..B::config(true, true)
+    });
+    let err = source
+        .explain(ExplainRequest {
+            query: "SELECT 1".into(),
+            timeout: Some(11),
+            ..Default::default()
+        })
+        .await
+        .expect_err("above the cap");
+    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
+}
+
+pub async fn test_server_timeout_stops_slow_read<B: Server>() {
+    let source = single_connection_source::<B>(1);
+    let start = std::time::Instant::now();
+    let result = source
+        .page(ReadRequest {
+            query: B::slow_sql("qt_server_read"),
+            ..Default::default()
+        })
+        .await;
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
+    assert_timed_out(&source, result, "qt_server_read").await;
+}
+
+pub async fn test_explain_query_analyze_write_blocked<B: Fixture>() {
+    for readonly in [true, false] {
+        let response = source::<B>(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
+            .explain(ExplainRequest {
+                query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
+                analyze: true,
+                ..Default::default()
+            })
+            .await;
+        assert!(
+            response.is_err(),
+            "Expected error for EXPLAIN ANALYZE on write statement (readonly={readonly})"
+        );
+    }
+}
+
+pub async fn test_explain_query_invalid_query<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = try_explain(&source, "NOT VALID SQL AT ALL").await;
+    assert!(response.is_err(), "Expected error for invalid SQL");
+}
+
+pub async fn test_read_query_explain_select_allowed<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(&source, "EXPLAIN SELECT * FROM users").await;
+    assert!(!response.is_empty(), "Expected a query plan");
+}
+
+pub async fn test_write_query_cross_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    write_ok(
+        &In(&source, "analytics"),
+        "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')",
+    )
+    .await;
+
+    let rows = rows(
+        &In(&source, "analytics"),
+        "SELECT name FROM events WHERE name = 'cross_test'",
+    )
+    .await;
+    let arr = &rows;
+    assert!(!arr.is_empty(), "Cross-database write should persist");
+
+    write_ok(
+        &In(&source, "analytics"),
+        "DELETE FROM events WHERE name = 'cross_test'",
+    )
+    .await;
+}
+
+pub async fn test_read_query_null_values<B: Fixture>() {
+    let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = rows(
+        &source,
+        "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'",
+    )
+    .await;
+    let rows = &response;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
+}
+
+pub async fn test_explain_query_cross_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
+    let source = source::<B>(false, false, database::Config::DEFAULT_PAGE_SIZE);
+
+    let response = explain_ok(&In(&source, "analytics"), "SELECT * FROM events").await;
+    let plan = &response;
+    assert!(!plan.is_empty(), "EXPLAIN should work cross-database");
+}
+
+pub async fn test_read_query_pagination_traverses_pages<B: Fixture>() {
+    let source_paged = source::<B>(false, true, 2);
+    let source_full = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let query = "SELECT id FROM users ORDER BY id";
+
+    let collected = all_rows(&source_paged, query).await;
+
+    let single = read_ok(&source_full, query).await;
+    assert_eq!(
+        collected, single.rows,
+        "paged traversal must yield identical rows (and ordering) to a single full page"
+    );
+    let ids: Vec<i64> = collected
+        .iter()
+        .map(|row| row["id"].as_i64().expect("id is integer"))
+        .collect();
+    assert_eq!(ids, vec![1, 2, 3], "seeded users should be ids 1..=3");
+}
+
+pub async fn test_read_query_pagination_empty_result_no_next_cursor<B: Fixture>() {
+    let source = source::<B>(false, true, 2);
+    let response = read_ok(&source, "SELECT id FROM users WHERE id = -1").await;
+    assert!(&response.rows.is_empty());
+    assert!(response.next_cursor.is_none());
+}
+
+pub async fn read_query_redacts_email_when_enabled<B: Fixture>() {
+    let source = source_with_redaction::<B>(true);
+    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["msg"], "ping me at <EMAIL_ADDRESS>");
+}
+
+pub async fn read_query_unchanged_when_disabled<B: Fixture>() {
+    let source = source_with_redaction::<B>(false);
+    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
+    assert_eq!(rows[0]["msg"], "ping me at jane.doe@example.com");
+}
+
+pub async fn read_query_applies_each_operator<B: Fixture>() {
+    const EMAIL: &str = "jane.doe@example.com";
+    for (operator, expected) in [
+        (privacy::Operator::Mask, "*".repeat(EMAIL.len())),
+        (privacy::Operator::Redact, String::new()),
+        (privacy::Operator::Hash, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>".into()),
+    ] {
+        let source = source_with_operator::<B>(operator);
+        let rows = rows(&source, &format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b")).await;
+        assert_eq!(rows[0]["a"], expected.as_str(), "{operator:?}");
+        assert_eq!(rows[0]["b"], rows[0]["a"], "{operator:?}: same text, same output");
+    }
+}
+
+pub async fn read_query_cuts_long_cells_and_reports_truncation<B: Fixture>() {
+    let source = source_with_caps::<B>(4, 0, false);
+    let response = read_ok(&source, "SELECT 'abcdefghij' AS s").await;
+    assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
+    assert!(response.truncation.truncated);
+    assert_eq!(response.truncation.hint, Some(dbmcp_source::truncate::HINT));
+}
+
+pub async fn read_query_response_cap_defers_dropped_rows_to_the_next_page<B: Fixture>() {
+    // `{"id":N}` is 8 chars, so a 12-char budget fits one row per page.
+    let source = source_with_caps::<B>(0, 12, false);
+    let query = "SELECT id FROM users ORDER BY id";
+
+    let first = read_ok(&source, query).await;
+    assert_eq!(first.rows.len(), 1);
+    assert!(first.truncation.truncated);
+    assert!(first.next_cursor.is_some());
+
+    let collected = all_rows(&source, query).await;
+    let ids: Vec<i64> = collected.iter().map(|row| row["id"].as_i64().expect("id")).collect();
+    assert_eq!(ids, vec![1, 2, 3], "capped pages must not lose rows");
+}
+
+pub async fn read_query_redacts_before_cutting<B: Fixture>() {
+    let source = source_with_caps::<B>(14, 0, true);
+    let response = rows(&source, "SELECT 'contact jane.doe@example.com now' AS msg").await;
+    let msg = response[0]["msg"].as_str().expect("msg is text");
+    assert_eq!(msg, "contact <EMAIL…[truncated, 27 chars total]");
+}
+
+pub async fn read_query_default_caps_leave_small_results_unchanged<B: Fixture>() {
+    let source = source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE);
+    let response = read_ok(&source, "SELECT 'abc' AS s").await;
+    assert_eq!(response.rows[0]["s"], "abc");
+    assert!(!response.truncation.truncated);
+    assert!(response.truncation.hint.is_none());
+}
+
+pub async fn test_read_query_pagination_keeps_order_by_desc_when_merged<B: Fixture>() {
+    let ids = collect_paged_ids::<B>("SELECT id FROM users ORDER BY id DESC").await;
+    assert_eq!(ids, vec![3, 2, 1]);
+}
+
+pub async fn test_read_query_pagination_duplicate_names_when_merged<B: Fixture>() {
+    assert_duplicate_names_page::<B>("SELECT id, name AS id FROM users ORDER BY users.id").await;
+}
+
+pub async fn test_read_query_pagination_late_error_spares_merged_first_page<B: Fixture>() {
+    let source = source::<B>(false, true, 2);
+    let response = read_ok(&source, &format!("{} LIMIT 100", B::LATE_ERROR)).await;
+    assert_eq!(response.rows.len(), 2);
+    assert!(response.next_cursor.is_some());
+}
+
+pub async fn read_query_keys_follow_select_order<B: Fixture>() {
+    let rows = ruled_read(
+        &source::<B>(true, true, database::Config::DEFAULT_PAGE_SIZE),
+        "SELECT 3 AS c, 1 AS a, 2 AS b",
+    )
+    .await
+    .expect("read");
+    assert_eq!(keys(&rows[0]), ["c", "a", "b"]);
 }

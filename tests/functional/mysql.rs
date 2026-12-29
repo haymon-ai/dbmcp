@@ -27,9 +27,10 @@ use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
 use shared::{
-    Backend, Fixture, In, Kind, Listing, PRIVACY_TEST_KEY, all_names, all_rows, built_privacy, detail_pages, details,
-    explain_ok, glob_key, is_email_token, keys, listed, name_pages, names, read_ok, rows, try_explain, try_list,
-    try_read, try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, PRIVACY_TEST_KEY, Server, all_names, all_rows, analyze_ok,
+    assert_duplicate_names_page, assert_timed_out, built_privacy, collect_paged_ids, detail_pages, details, explain_ok,
+    glob_key, is_email_token, keys, listed, name_pages, names, read_ok, rows, ruled_read, shared_tests, try_analyze,
+    try_explain, try_list, try_read, try_write, write_ok,
 };
 use std::assert_matches;
 use std::sync::Arc;
@@ -106,6 +107,38 @@ impl Fixture for MysqlSource {
     fn rules() -> Vec<privacy::ColumnRule> {
         standard_rules()
     }
+
+    /// The scalar subquery returns two rows at `n = 4`.
+    const LATE_ERROR: &'static str = "SELECT n, (SELECT 1 FROM (SELECT 1 AS x UNION ALL SELECT 2) AS d WHERE t.n = 4) AS v FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS t";
+}
+
+impl Server for MysqlSource {
+    fn slow_sql(marker: &str) -> String {
+        format!(
+            "SELECT '{marker}' AS m, COUNT(*) AS n FROM information_schema.columns a, \
+             information_schema.columns b, information_schema.columns c"
+        )
+    }
+
+    async fn assert_statement_gone(marker: &str) {
+        let observer = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
+        let sql = format!(
+            "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST \
+             WHERE INFO LIKE '%{marker}%' AND ID <> CONNECTION_ID()"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let response = rows(&observer, &sql).await;
+            if response[0]["n"].as_i64() == Some(0) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "statement {marker} still running after 10s"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
 }
 
 fn new_source(database: &database::Config, privacy: Privacy) -> MysqlSource {
@@ -132,9 +165,52 @@ fn source_with_caps(max_cell_chars: usize, max_response_chars: usize, redact_pri
     shared::source_with_caps(max_cell_chars, max_response_chars, redact_privacy)
 }
 
+fn single_connection_config(query_timeout: u64) -> database::Config {
+    shared::single_connection_config::<MysqlSource>(query_timeout)
+}
+
+fn single_connection_source(query_timeout: u64) -> MysqlSource {
+    shared::single_connection_source(query_timeout)
+}
+
 fn source_with_rules(page_size: u16) -> MysqlSource {
     shared::source_with_rules(page_size)
 }
+
+shared_tests!(
+    MysqlSource;
+    test_write_query_insert_and_verify,
+    test_write_query_invalid_sql,
+    test_write_query_delete,
+    write_query_redacts_when_enabled,
+    test_write_query_update,
+    test_explain_query_select,
+    test_executes_sql,
+    test_read_query_with_comments,
+    test_read_query_with_line_comment,
+    test_executes_sql_cross_database,
+    test_explain_query_timeout_above_cap_is_rejected,
+    test_server_timeout_stops_slow_read,
+    test_explain_query_analyze_write_blocked,
+    test_explain_query_invalid_query,
+    test_read_query_explain_select_allowed,
+    test_write_query_cross_database,
+    test_read_query_null_values,
+    test_explain_query_cross_database,
+    test_read_query_pagination_traverses_pages,
+    test_read_query_pagination_empty_result_no_next_cursor,
+    read_query_redacts_email_when_enabled,
+    read_query_unchanged_when_disabled,
+    read_query_applies_each_operator,
+    read_query_cuts_long_cells_and_reports_truncation,
+    read_query_response_cap_defers_dropped_rows_to_the_next_page,
+    read_query_redacts_before_cutting,
+    read_query_default_caps_leave_small_results_unchanged,
+    test_read_query_pagination_keeps_order_by_desc_when_merged,
+    test_read_query_pagination_duplicate_names_when_merged,
+    test_read_query_pagination_late_error_spares_merged_first_page,
+    read_query_keys_follow_select_order,
+);
 
 /// Returns the backend under test from `DBMCP_DB_BACKEND` (default `Mysql`).
 fn database_backend() -> database::Backend {
@@ -175,35 +251,6 @@ fn base_db_config(readonly: bool) -> database::Config {
     }
 }
 
-/// Returns a read that runs far longer than any test timeout, tagged by `marker`.
-fn slow_sql(marker: &str) -> String {
-    format!(
-        "SELECT '{marker}' AS m, COUNT(*) AS n FROM information_schema.columns a, \
-         information_schema.columns b, information_schema.columns c"
-    )
-}
-
-/// Polls a second connection until no statement tagged `marker` runs.
-async fn assert_statement_gone(marker: &str) {
-    let observer = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let sql = format!(
-        "SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST \
-         WHERE INFO LIKE '%{marker}%' AND ID <> CONNECTION_ID()"
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let response = rows(&observer, &sql).await;
-        if response[0]["n"].as_i64() == Some(0) {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "statement {marker} still running after 10s"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
-}
-
 async fn session_timeout(source: &MysqlSource) -> f64 {
     let variable = match database_backend() {
         database::Backend::Mariadb => "max_statement_time",
@@ -215,88 +262,6 @@ async fn session_timeout(source: &MysqlSource) -> f64 {
         .as_f64()
         .or_else(|| value.as_str().and_then(|v| v.parse().ok()))
         .unwrap_or_else(|| panic!("unexpected {variable} value: {value}"))
-}
-
-fn single_connection_config(query_timeout: u64) -> database::Config {
-    database::Config {
-        query_timeout,
-        max_pool_size: 1,
-        connection_timeout: Some(5),
-        ..base_db_config(false)
-    }
-}
-
-fn single_connection_source(query_timeout: u64) -> MysqlSource {
-    source_with(&single_connection_config(query_timeout))
-}
-
-/// Asserts that `result` is a timeout and the pool serves `SELECT 1` again.
-async fn assert_timed_out<T>(source: &MysqlSource, result: Result<T, ToolError>, marker: &str) {
-    let err = result.map(|_| ()).expect_err("statement times out");
-    assert!(
-        err.to_string().contains("timed out"),
-        "Expected timeout message, got: {err}"
-    );
-    assert_statement_gone(marker).await;
-    read_ok(source, "SELECT 1 AS one").await;
-}
-
-#[tokio::test]
-async fn test_write_query_insert_and_verify() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    write_ok(
-        &source,
-        "INSERT INTO users (name, email) VALUES ('WriteTest', 'write@test.com')",
-    )
-    .await;
-
-    let rows = rows(&source, "SELECT name FROM users WHERE email = 'write@test.com'").await;
-    let arr = &rows;
-    assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["name"], "WriteTest");
-
-    write_ok(&source, "DELETE FROM users WHERE email = 'write@test.com'").await;
-}
-
-#[tokio::test]
-async fn test_write_query_update() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    write_ok(
-        &source,
-        "INSERT INTO users (name, email) VALUES ('Before', 'update@test.com')",
-    )
-    .await;
-
-    write_ok(
-        &source,
-        "UPDATE users SET name = 'After' WHERE email = 'update@test.com'",
-    )
-    .await;
-
-    let rows = rows(&source, "SELECT name FROM users WHERE email = 'update@test.com'").await;
-    let arr = &rows;
-    assert_eq!(arr[0]["name"], "After");
-
-    write_ok(&source, "DELETE FROM users WHERE email = 'update@test.com'").await;
-}
-
-#[tokio::test]
-async fn test_write_query_delete() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    write_ok(
-        &source,
-        "INSERT INTO users (name, email) VALUES ('Deletable', 'delete@test.com')",
-    )
-    .await;
-
-    write_ok(&source, "DELETE FROM users WHERE email = 'delete@test.com'").await;
-
-    let rows = rows(&source, "SELECT * FROM users WHERE email = 'delete@test.com'").await;
-    let arr = &rows;
-    assert!(arr.is_empty(), "Row should be deleted");
 }
 
 #[tokio::test]
@@ -323,14 +288,6 @@ async fn test_lists_tables() {
             "Missing '{expected}' in: {tables:?}"
         );
     }
-}
-
-#[tokio::test]
-async fn test_executes_sql() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(&source, "SELECT * FROM users ORDER BY id").await;
-    assert_eq!(response.len(), 3, "Expected 3 users, got {}", response.len());
 }
 
 async fn assert_nul_refused(source: &MysqlSource, query: &str) {
@@ -490,14 +447,6 @@ async fn test_lists_tables_cross_database() {
 }
 
 #[tokio::test]
-async fn test_executes_sql_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(&In(&source, "analytics"), "SELECT * FROM events ORDER BY id").await;
-    assert_eq!(response.len(), 2, "Expected 2 events, got {}", response.len());
-}
-
-#[tokio::test]
 async fn test_lists_databases_includes_cross_db() {
     let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -532,7 +481,10 @@ async fn test_server_timeout_mapped_under_zero() {
     }
     let source = single_connection_source(0);
     // A write's session ends with its call: set the timeout in the same call.
-    let sql = format!("SET SESSION max_statement_time = 1; {}", slow_sql("qt_mapped_zero"));
+    let sql = format!(
+        "SET SESSION max_statement_time = 1; {}",
+        MysqlSource::slow_sql("qt_mapped_zero")
+    );
     let result = try_write(&source, &sql).await;
     assert_timed_out(&source, result, "qt_mapped_zero").await;
 }
@@ -621,27 +573,6 @@ async fn test_read_query_timeout_above_cap_is_rejected() {
 }
 
 #[tokio::test]
-async fn test_explain_query_timeout_above_cap_is_rejected() {
-    let source = source_with(&database::Config {
-        query_timeout: 3,
-        max_query_timeout: 10,
-        ..base_db_config(true)
-    });
-    let err = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT 1".into(),
-                timeout: Some(11),
-                ..Default::default()
-            },
-            None,
-        )
-        .await
-        .expect_err("above the cap");
-    assert_eq!(err.to_string(), "timeout 11s exceeds the maximum of 10s");
-}
-
-#[tokio::test]
 async fn test_query_timeout_zero_leaves_server_defaults() {
     let source = source_with(&database::Config {
         query_timeout: 0,
@@ -654,24 +585,6 @@ async fn test_query_timeout_zero_leaves_server_defaults() {
 }
 
 #[tokio::test]
-async fn test_server_timeout_stops_slow_read() {
-    let source = single_connection_source(1);
-    let start = std::time::Instant::now();
-    let result = source
-        .read(
-            ReadRequest {
-                query: slow_sql("qt_server_read"),
-                ..Default::default()
-            },
-            None,
-        )
-        .await;
-    let elapsed = start.elapsed();
-    assert!(elapsed.as_secs_f64() < 6.0, "server timeout took {elapsed:?}");
-    assert_timed_out(&source, result, "qt_server_read").await;
-}
-
-#[tokio::test]
 async fn test_server_timeout_stops_slow_write() {
     if database_backend() != database::Backend::Mariadb {
         eprintln!("skip: MySQL's server timeout covers SELECT only");
@@ -680,7 +593,7 @@ async fn test_server_timeout_stops_slow_write() {
     let source = single_connection_source(1);
     let sql = format!(
         "CREATE TEMPORARY TABLE qt_server_write AS {}",
-        slow_sql("qt_server_write")
+        MysqlSource::slow_sql("qt_server_write")
     );
     let start = std::time::Instant::now();
     let result = try_write(&source, &sql).await;
@@ -723,7 +636,7 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
     let result = source
         .read(
             ReadRequest {
-                query: slow_sql("qt_backstop_mismatch"),
+                query: MysqlSource::slow_sql("qt_backstop_mismatch"),
                 ..Default::default()
             },
             None,
@@ -732,35 +645,6 @@ async fn test_backstop_kills_statement_when_session_set_fails() {
     let secs = start.elapsed().as_secs_f64();
     assert!((1.0..3.0).contains(&secs), "backstop fired after {secs:.1}s");
     assert_timed_out(&source, result, "qt_backstop_mismatch").await;
-}
-
-#[tokio::test]
-async fn test_explain_query_select() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = explain_ok(&source, "SELECT * FROM users").await;
-    let plan = &response;
-    assert!(!plan.is_empty(), "Expected non-empty execution plan");
-}
-
-#[tokio::test]
-async fn test_explain_query_analyze_write_blocked() {
-    for readonly in [true, false] {
-        let response = source(readonly, true, database::Config::DEFAULT_PAGE_SIZE)
-            .explain(
-                ExplainRequest {
-                    query: "INSERT INTO users (name, email) VALUES ('x', 'x@x.com')".into(),
-                    analyze: true,
-                    ..Default::default()
-                },
-                Some("app".into()),
-            )
-            .await;
-        assert!(
-            response.is_err(),
-            "Expected error for EXPLAIN ANALYZE on write statement (readonly={readonly})"
-        );
-    }
 }
 
 #[tokio::test]
@@ -792,19 +676,9 @@ async fn test_list_tables_omitted_database_falls_back_to_default() {
 async fn test_explain_query_analyze() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let response = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM users".into(),
-                analyze: true,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await
-        .expect("analyze should return a plan");
-    let [row] = response.rows.as_slice() else {
-        panic!("expected one plan row, got {:?}", response.rows);
+    let response = analyze_ok(&source, "SELECT * FROM users").await;
+    let [row] = response.as_slice() else {
+        panic!("expected one plan row, got {response:?}");
     };
     // MySQL returns a text tree under `EXPLAIN`, MariaDB a JSON document under `ANALYZE`.
     let (column, statistic) = match database_backend() {
@@ -859,14 +733,6 @@ async fn test_explain_query_multi_statement_blocked_readonly() {
 }
 
 #[tokio::test]
-async fn test_explain_query_invalid_query() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = try_explain(&source, "NOT VALID SQL AT ALL").await;
-    assert!(response.is_err(), "Expected error for invalid SQL");
-}
-
-#[tokio::test]
 async fn test_read_query_explain_analyze_write_blocked() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
     for sql in [
@@ -886,14 +752,6 @@ async fn test_read_query_explain_analyze_write_blocked() {
 }
 
 #[tokio::test]
-async fn test_read_query_explain_select_allowed() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(&source, "EXPLAIN SELECT * FROM users").await;
-    assert!(!response.is_empty(), "Expected a query plan");
-}
-
-#[tokio::test]
 async fn test_read_query_show_and_describe_return_rows() {
     let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
 
@@ -909,45 +767,6 @@ async fn test_read_query_show_and_describe_return_rows() {
             .unwrap_or_else(|error| panic!("{sql} should pass readQuery: {error:?}"));
         assert!(!response.rows.is_empty(), "{sql} should return rows");
     }
-}
-
-#[tokio::test]
-async fn test_write_query_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    write_ok(
-        &In(&source, "analytics"),
-        "INSERT INTO events (name, payload) VALUES ('cross_test', '{\"test\":true}')",
-    )
-    .await;
-
-    let rows = rows(
-        &In(&source, "analytics"),
-        "SELECT name FROM events WHERE name = 'cross_test'",
-    )
-    .await;
-    let arr = &rows;
-    assert!(!arr.is_empty(), "Cross-database write should persist");
-
-    write_ok(
-        &In(&source, "analytics"),
-        "DELETE FROM events WHERE name = 'cross_test'",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn test_read_query_null_values() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(
-        &source,
-        "SELECT name, tax_id FROM users WHERE email = 'bob@example.com'",
-    )
-    .await;
-    let rows = &response;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get("tax_id"), Some(&Value::Null));
 }
 
 #[tokio::test]
@@ -1153,24 +972,6 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
 }
 
 #[tokio::test]
-async fn test_explain_query_cross_database() {
-    let source = source(false, false, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = explain_ok(&In(&source, "analytics"), "SELECT * FROM events").await;
-    let plan = &response;
-    assert!(!plan.is_empty(), "EXPLAIN should work cross-database");
-}
-
-#[tokio::test]
-async fn test_read_query_with_comments() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(&source, "/* fetch users */ SELECT * FROM users ORDER BY id").await;
-    let rows = &response;
-    assert_eq!(rows.len(), 3, "Comment-prefixed SELECT should work");
-}
-
-#[tokio::test]
 async fn test_explain_query_analyze_select_allowed_in_readonly() {
     let response = source(true, true, database::Config::DEFAULT_PAGE_SIZE)
         .explain(
@@ -1184,23 +985,6 @@ async fn test_explain_query_analyze_select_allowed_in_readonly() {
         .await
         .expect("analyze of a SELECT should succeed in read-only mode");
     assert!(!response.rows.is_empty(), "expected a plan");
-}
-
-#[tokio::test]
-async fn test_write_query_invalid_sql() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = try_write(&source, "NOT VALID SQL AT ALL").await;
-    assert!(response.is_err(), "Expected error for invalid SQL in write_query");
-}
-
-#[tokio::test]
-async fn test_read_query_with_line_comment() {
-    let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-
-    let response = rows(&source, "-- get users\nSELECT * FROM users ORDER BY id").await;
-    let rows = &response;
-    assert_eq!(rows.len(), 3, "Line-comment prefixed SELECT should work");
 }
 
 #[tokio::test]
@@ -1271,34 +1055,6 @@ async fn test_list_databases_respects_configured_page_size() {
         first.next_cursor.is_some(),
         "page 1 must emit nextCursor when total > page_size"
     );
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_traverses_pages() {
-    let source_paged = source(false, true, 2);
-    let source_full = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let query = "SELECT id FROM users ORDER BY id";
-
-    let collected = all_rows(&source_paged, query).await;
-
-    let single = read_ok(&source_full, query).await;
-    assert_eq!(
-        collected, single.rows,
-        "paged traversal must yield identical rows (and ordering) to a single full page"
-    );
-    let ids: Vec<i64> = collected
-        .iter()
-        .map(|row| row["id"].as_i64().expect("id is integer"))
-        .collect();
-    assert_eq!(ids, vec![1, 2, 3], "seeded users should be ids 1..=3");
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_empty_result_no_next_cursor() {
-    let source = source(false, true, 2);
-    let response = read_ok(&source, "SELECT id FROM users WHERE id = -1").await;
-    assert!(&response.rows.is_empty());
-    assert!(response.next_cursor.is_none());
 }
 
 #[tokio::test]
@@ -3845,44 +3601,6 @@ async fn test_list_views_detailed_session_context_fields_populated() {
 }
 
 #[tokio::test]
-async fn read_query_redacts_email_when_enabled() {
-    let source = source_with_redaction(true);
-    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["msg"], "ping me at <EMAIL_ADDRESS>");
-}
-
-#[tokio::test]
-async fn read_query_unchanged_when_disabled() {
-    let source = source_with_redaction(false);
-    let rows = rows(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
-    assert_eq!(rows[0]["msg"], "ping me at jane.doe@example.com");
-}
-
-#[tokio::test]
-async fn write_query_redacts_when_enabled() {
-    let source = source_with_redaction(true);
-    write_ok(
-        &source,
-        "INSERT INTO users (name, email) VALUES ('PIIWrite', 'piiwrite@example.com')",
-    )
-    .await;
-
-    let rows = rows(&source, "SELECT email FROM users WHERE name = 'PIIWrite'").await;
-    assert_eq!(rows[0]["email"], "<EMAIL_ADDRESS>");
-
-    source_with_redaction(false)
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE name = 'PIIWrite'".into(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn explain_query_redacts_when_enabled() {
     let source = source_with_redaction(true);
     let rows = explain_ok(&source, "SELECT 'ping me at jane.doe@example.com' AS msg").await;
@@ -3936,21 +3654,6 @@ async fn read_query_suffixes_colliding_email_keys_in_json() {
         serde_json::json!({"<EMAIL_ADDRESS>": 1, "<EMAIL_ADDRESS>#2": 2})
     );
     assert_eq!(keys(&rows.rows[0]["j"]), ["<EMAIL_ADDRESS>", "<EMAIL_ADDRESS>#2"]);
-}
-
-#[tokio::test]
-async fn read_query_applies_each_operator() {
-    const EMAIL: &str = "jane.doe@example.com";
-    for (operator, expected) in [
-        (privacy::Operator::Mask, "*".repeat(EMAIL.len())),
-        (privacy::Operator::Redact, String::new()),
-        (privacy::Operator::Hash, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>".into()),
-    ] {
-        let source = source_with_operator(operator);
-        let rows = rows(&source, &format!("SELECT '{EMAIL}' AS a, '{EMAIL}' AS b")).await;
-        assert_eq!(rows[0]["a"], expected.as_str(), "{operator:?}");
-        assert_eq!(rows[0]["b"], rows[0]["a"], "{operator:?}: same text, same output");
-    }
 }
 
 #[tokio::test]
@@ -4103,16 +3806,7 @@ async fn test_readonly_rejects_side_effecting_functions() {
     // MariaDB evaluates functions while planning, so plain EXPLAIN can run them too.
     let _ = try_explain(&source, "SELECT * FROM users WHERE id = ro_probe_writer()").await;
     // ANALYZE runs the statement; with read-only mode off, only the read-only transaction stops the write.
-    let _ = writer
-        .explain(
-            ExplainRequest {
-                query: "SELECT * FROM users WHERE id = ro_probe_writer()".into(),
-                analyze: true,
-                ..Default::default()
-            },
-            Some("app".into()),
-        )
-        .await;
+    let _ = try_analyze(&writer, "SELECT * FROM users WHERE id = ro_probe_writer()").await;
 
     let rows = rows(&source, "SELECT COUNT(*) AS n FROM ro_probe").await;
     assert_eq!(rows[0]["n"], 0, "no row may be written");
@@ -4161,26 +3855,19 @@ async fn http_readyz_fails_when_database_unreachable() {
 #[tokio::test]
 async fn test_write_query_reports_rows_affected_and_insert_id() {
     let source = source(false, true, database::Config::DEFAULT_PAGE_SIZE);
-    let db = Some("app".to_string());
 
-    let insert = source
-        .write(WriteRequest { query: "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')"
-                .into() }, db.clone())
-        .await
-        .unwrap();
+    let insert = write_ok(
+        &source,
+        "INSERT INTO users (name, email) VALUES ('Counter', 'counter1@test.com'), ('Counter', 'counter2@test.com')",
+    )
+    .await;
     assert!(insert.rows.is_empty());
     assert_eq!(insert.rows_affected, 2);
-    let first_id = source
-        .read(
-            ReadRequest {
-                query: "SELECT MIN(id) AS id FROM users WHERE email LIKE 'counter_@test.com'".into(),
-                ..Default::default()
-            },
-            db.clone(),
-        )
-        .await
-        .unwrap()
-        .rows[0]["id"]
+    let first_id = rows(
+        &source,
+        "SELECT MIN(id) AS id FROM users WHERE email LIKE 'counter_@test.com'",
+    )
+    .await[0]["id"]
         .as_u64();
     assert_eq!(
         insert.last_insert_id, first_id,
@@ -4188,75 +3875,22 @@ async fn test_write_query_reports_rows_affected_and_insert_id() {
     );
 
     // Matched rows count even when no value changes (sqlx sets CLIENT_FOUND_ROWS).
-    let update = source
-        .write(
-            WriteRequest {
-                query: "UPDATE users SET name = 'Counter' WHERE email LIKE 'counter_@test.com'".into(),
-            },
-            db.clone(),
-        )
-        .await
-        .unwrap();
+    let update = write_ok(
+        &source,
+        "UPDATE users SET name = 'Counter' WHERE email LIKE 'counter_@test.com'",
+    )
+    .await;
     assert_eq!(update.rows_affected, 2);
     assert_eq!(update.last_insert_id, None);
 
-    let create = source
-        .write(
-            WriteRequest {
-                query: "CREATE TABLE counter_ddl (id INT PRIMARY KEY)".into(),
-            },
-            db.clone(),
-        )
-        .await
-        .unwrap();
+    let create = write_ok(&source, "CREATE TABLE counter_ddl (id INT PRIMARY KEY)").await;
     assert_eq!(create.rows_affected, 0);
     assert_eq!(create.last_insert_id, None);
-    source
-        .write(
-            WriteRequest {
-                query: "DROP TABLE counter_ddl".into(),
-            },
-            db.clone(),
-        )
-        .await
-        .unwrap();
+    write_ok(&source, "DROP TABLE counter_ddl").await;
 
-    let delete = source
-        .write(
-            WriteRequest {
-                query: "DELETE FROM users WHERE email LIKE 'counter_@test.com'".into(),
-            },
-            db,
-        )
-        .await
-        .unwrap();
+    let delete = write_ok(&source, "DELETE FROM users WHERE email LIKE 'counter_@test.com'").await;
     assert_eq!(delete.rows_affected, 2);
     assert_eq!(delete.last_insert_id, None);
-}
-
-#[tokio::test]
-async fn read_query_cuts_long_cells_and_reports_truncation() {
-    let source = source_with_caps(4, 0, false);
-    let response = read_ok(&source, "SELECT 'abcdefghij' AS s").await;
-    assert_eq!(response.rows[0]["s"], "abcd…[truncated, 10 chars total]");
-    assert!(response.truncation.truncated);
-    assert_eq!(response.truncation.hint, Some(dbmcp_source::truncate::HINT));
-}
-
-#[tokio::test]
-async fn read_query_response_cap_defers_dropped_rows_to_the_next_page() {
-    // `{"id":N}` is 8 chars, so a 12-char budget fits one row per page.
-    let source = source_with_caps(0, 12, false);
-    let query = "SELECT id FROM users ORDER BY id";
-
-    let first = read_ok(&source, query).await;
-    assert_eq!(first.rows.len(), 1);
-    assert!(first.truncation.truncated);
-    assert!(first.next_cursor.is_some());
-
-    let collected = all_rows(&source, query).await;
-    let ids: Vec<i64> = collected.iter().map(|row| row["id"].as_i64().expect("id")).collect();
-    assert_eq!(ids, vec![1, 2, 3], "capped pages must not lose rows");
 }
 
 #[tokio::test]
@@ -4294,82 +3928,30 @@ async fn write_query_response_cap_counts_returned_rows_it_drops() {
 }
 
 #[tokio::test]
-async fn read_query_redacts_before_cutting() {
-    let source = source_with_caps(14, 0, true);
-    let response = rows(&source, "SELECT 'contact jane.doe@example.com now' AS msg").await;
-    let msg = response[0]["msg"].as_str().expect("msg is text");
-    assert_eq!(msg, "contact <EMAIL…[truncated, 27 chars total]");
-}
-
-#[tokio::test]
-async fn read_query_default_caps_leave_small_results_unchanged() {
-    let source = source(true, true, database::Config::DEFAULT_PAGE_SIZE);
-    let response = read_ok(&source, "SELECT 'abc' AS s").await;
-    assert_eq!(response.rows[0]["s"], "abc");
-    assert!(!response.truncation.truncated);
-    assert!(response.truncation.hint.is_none());
-}
-
-/// Collected ids of `query` paged two rows at a time.
-async fn collect_paged_ids(query: &str) -> Vec<i64> {
-    let source = source(false, true, 2);
-    all_rows(&source, query)
-        .await
-        .iter()
-        .map(|row| row["id"].as_i64().expect("id is integer"))
-        .collect()
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_keeps_order_by_desc_when_merged() {
-    let ids = collect_paged_ids("SELECT id FROM users ORDER BY id DESC").await;
-    assert_eq!(ids, vec![3, 2, 1]);
-}
-
-#[tokio::test]
 async fn test_read_query_pagination_keeps_order_by_desc_when_skipped() {
     // `LIMIT 18446744073709551615` is out of `i64`, so `plan` skips it.
-    let ids = collect_paged_ids("SELECT id FROM users ORDER BY id DESC LIMIT 18446744073709551615").await;
+    let ids =
+        collect_paged_ids::<MysqlSource>("SELECT id FROM users ORDER BY id DESC LIMIT 18446744073709551615").await;
     assert_eq!(ids, vec![3, 2, 1]);
-}
-
-/// Pages through `query`, whose two output columns are both named `id`.
-async fn assert_duplicate_names_page(query: &str) {
-    let source = source(false, true, 2);
-    let rows = all_rows(&source, query).await;
-    assert_eq!(rows.len(), 3, "input = {query:?}");
-    for row in &rows {
-        let keys: Vec<&String> = row.as_object().expect("row is an object").keys().collect();
-        assert_eq!(keys, ["id"], "input = {query:?}");
-    }
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_duplicate_names_when_merged() {
-    assert_duplicate_names_page("SELECT id, name AS id FROM users ORDER BY users.id").await;
 }
 
 #[tokio::test]
 async fn test_read_query_pagination_duplicate_names_when_skipped() {
-    assert_duplicate_names_page("SELECT id, name AS id FROM users ORDER BY users.id LIMIT 18446744073709551615").await;
+    assert_duplicate_names_page::<MysqlSource>(
+        "SELECT id, name AS id FROM users ORDER BY users.id LIMIT 18446744073709551615",
+    )
+    .await;
 }
-
-/// Five rows that fail at the fourth. The scalar subquery returns two rows at `n = 4`.
-const LATE_ERROR: &str = "SELECT n, (SELECT 1 FROM (SELECT 1 AS x UNION ALL SELECT 2) AS d WHERE t.n = 4) AS v FROM (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5) AS t";
 
 #[tokio::test]
 async fn test_read_query_pagination_late_error_fails_skipped_page() {
     let source = source(false, true, 2);
-    let result = try_read(&source, &format!("{LATE_ERROR} LIMIT 18446744073709551615")).await;
+    let result = try_read(
+        &source,
+        &format!("{} LIMIT 18446744073709551615", MysqlSource::LATE_ERROR),
+    )
+    .await;
     assert!(result.is_err(), "a skipped page reads the whole result: {result:?}");
-}
-
-#[tokio::test]
-async fn test_read_query_pagination_late_error_spares_merged_first_page() {
-    let source = source(false, true, 2);
-    let response = read_ok(&source, &format!("{LATE_ERROR} LIMIT 100")).await;
-    assert_eq!(response.rows.len(), 2);
-    assert!(response.next_cursor.is_some());
 }
 
 // Column rules (`privacy.rules`)
@@ -4447,10 +4029,6 @@ fn ruled_source(user: Option<&str>, page_size: u16) -> MysqlSource {
             ..privacy::Config::default()
         })),
     )
-}
-
-async fn ruled_read(source: &MysqlSource, query: &str) -> Result<Vec<Value>, ToolError> {
-    try_read(source, query).await.map(|response| response.rows)
 }
 
 async fn ruled_refusal(source: &MysqlSource, query: &str) -> String {
@@ -4995,15 +4573,7 @@ async fn column_rules_explain_ruled_relations_returns_pruned_plan() {
 #[tokio::test]
 async fn column_rules_refuse_explain_analyze_of_ruled_relations() {
     let source = source_with_rules(100);
-    let error = source
-        .explain(
-            ExplainRequest {
-                query: "SELECT email FROM users WHERE id = 1".into(),
-                analyze: true,
-                ..Default::default()
-            },
-            None,
-        )
+    let error = try_analyze(&source, "SELECT email FROM users WHERE id = 1")
         .await
         .expect_err("ruled analyze");
     // MariaDB refuses every analyze under rules before the planner runs.
@@ -5561,17 +5131,6 @@ async fn column_rules_refuse_writes_reading_views_that_cannot_roll_back() {
     for query in ["DROP TABLE policy_copy", "DROP TABLE policy_myisam"] {
         try_write(&source, query).await.expect(query);
     }
-}
-
-#[tokio::test]
-async fn read_query_keys_follow_select_order() {
-    let rows = ruled_read(
-        &source(true, true, database::Config::DEFAULT_PAGE_SIZE),
-        "SELECT 3 AS c, 1 AS a, 2 AS b",
-    )
-    .await
-    .expect("read");
-    assert_eq!(keys(&rows[0]), ["c", "a", "b"]);
 }
 
 #[tokio::test]
