@@ -45,7 +45,8 @@ JOBS="${TESTS_JOBS:-3}"
 # Test binary names are derived by convention (the approval tests need no
 # database and run in the plain `cargo nextest run`):
 #   functional → functional_$type (e.g. "functional_mysql", "functional_sqlite")
-#   ssh        → functional_ssh for mysql/postgres, run through the sshd service
+#   ssh        → functional_ssh, run through the sshd service on the newest
+#                selected version of each mysql/postgres backend only
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
 #                (ssh and policy also run dbmcp-app's ignored late-opening test)
@@ -297,12 +298,18 @@ run_telemetry() {
     fi
 }
 
-# Returns space-separated list of test binaries for a given db_type
+# Space-separated services that run the SSH suite, set in main: the tunnel does
+# not depend on the database version, so it runs once per backend.
+SSH_SERVICES=""
+
+# Returns space-separated list of test binaries for `service` of `db_type`
 test_bins_for() {
-    local db_type="$1"
+    local service="$1"
+    local db_type="$2"
     local bins="functional_${db_type}"
     if [ "$db_type" != "sqlite" ]; then
-        bins="$bins functional_ssh policy_${db_type}"
+        bins="$bins policy_${db_type}"
+        [[ " $SSH_SERVICES " == *" $service "* ]] && bins="$bins functional_ssh"
     fi
     echo "$bins"
 }
@@ -318,7 +325,7 @@ run_entry() {
     local backend="${service%%_*}"
 
     local test_bins
-    test_bins=$(test_bins_for "$db_type")
+    test_bins=$(test_bins_for "$service" "$db_type")
 
     echo ""
     echo "=== Testing ${service} ==="
@@ -488,14 +495,7 @@ run_parallel() {
 
     # Creates the project network and sshd before the entries race for them.
     docker compose -f "$COMPOSE_FILE" up --no-start sshd >/dev/null 2>&1 || true
-    local entry db_type
-    for entry in "${SELECTED[@]}"; do
-        IFS=':' read -r _ db_type _ _ <<< "$entry"
-        if [[ " $(test_bins_for "$db_type") " == *" functional_ssh "* ]]; then
-            ensure_sshd || true
-            break
-        fi
-    done
+    [ -n "$SSH_SERVICES" ] && { ensure_sshd || true; }
 
     set -m
     local i=0
@@ -602,6 +602,14 @@ for entry in "${MATRIX[@]}"; do
     [ "$ALL_VERSIONS" = false ] && [ "$newest" != "newest" ] && continue
     [ -n "$FILTER" ] && [[ "$service" != *"$FILTER"* ]] && continue
     SELECTED+=("$entry")
+done
+
+# The last selected entry of each backend is its newest: MATRIX lists oldest first.
+for ((i = ${#SELECTED[@]} - 1; i >= 0; i--)); do
+    IFS=':' read -r service db_type _ _ <<< "${SELECTED[$i]}"
+    [[ "$db_type" == mysql || "$db_type" == postgres ]] || continue
+    [[ " $SSH_SERVICES" == *" ${service%%_*}_"* ]] && continue
+    SSH_SERVICES="${SSH_SERVICES:+$SSH_SERVICES }$service"
 done
 
 # Pull every selected image at once; compose pulls in parallel.
