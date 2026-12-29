@@ -26,6 +26,7 @@ use crate::fleet::Fleet;
 use crate::follower::Feed;
 use crate::metrics::Metrics;
 use crate::outcome::ReloadOutcome;
+use crate::phase::Conditions;
 use crate::sources::{Remounted, digest};
 use crate::storage::Stored;
 
@@ -65,11 +66,12 @@ pub(crate) struct Reloader {
     fleet: Fleet,
     /// Sections whose commit panicked, maybe halfway: they count as changed until one succeeds.
     broken: BTreeSet<String>,
+    state: State,
 }
 
 /// Where the reload is while the sources serve.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum State {
+enum State {
     /// Waits for a change.
     Running {
         /// What the last check of the watched files read, not yet confirmed by a second.
@@ -89,7 +91,7 @@ pub(crate) enum State {
 
 /// What a wait of [`State::Running`] or [`State::Retrying`] returns; `T` is its own timer's.
 #[derive(Debug)]
-pub(crate) enum Input<T> {
+enum Input<T> {
     /// A check of the watched files: their new contents, or `None` when unchanged.
     Checked(Option<Watched>),
     /// The storage may have changed.
@@ -158,7 +160,57 @@ impl Reloader {
             server,
             fleet,
             broken: BTreeSet::new(),
+            state: State::Running { pending: None },
         }
+    }
+
+    /// The state as logged; private names, never a contract.
+    pub(crate) const fn name(&self) -> &'static str {
+        match self.state {
+            State::Running { .. } => "running",
+            State::Reloading { .. } => "reloading",
+            State::Retrying { .. } => "retrying",
+        }
+    }
+
+    /// The conditions beside the serving phase.
+    pub(crate) fn conditions(&self) -> Conditions {
+        let (reload_pending, retry_at) = match &self.state {
+            State::Running { .. } => (false, None),
+            State::Reloading { .. } => (true, None),
+            State::Retrying { retry, .. } => (true, Some(retry.at)),
+        };
+        Conditions {
+            reload_pending,
+            degraded: self.degraded(),
+            retry_at,
+        }
+    }
+
+    /// Waits for what the state asks for, then takes one transition.
+    ///
+    /// Cancel-safe: the state changes only after the wait, and a drop during a
+    /// reload drops the reload, which awaits nothing after its swap.
+    pub(crate) async fn advance(&mut self, ticks: Option<&mut Interval>) {
+        let next = match self.state {
+            State::Running { ref pending } => {
+                let held = pending.is_some();
+                let input = self.wait(ticks, held, std::future::pending::<Infallible>()).await;
+                let pending = self.take_pending();
+                self.running(pending, input)
+            }
+            State::Retrying { retry, ref pending } => {
+                let held = pending.is_some();
+                let input = self.wait(ticks, held, tokio::time::sleep_until(retry.at)).await;
+                let pending = self.take_pending();
+                self.retrying(retry, pending, input)
+            }
+            State::Reloading { backoff } => {
+                let reloaded = self.reload().await;
+                self.reloaded(&reloaded, backoff)
+            }
+        };
+        self.state = next;
     }
 
     pub(crate) fn server(&self) -> &Server {
@@ -198,12 +250,7 @@ impl Reloader {
     /// While a file change is `pending`, the storage and `due` wait for it.
     /// Without `ticks` (no hotreload), only the fleet's status comes.
     /// Dropped during a check, it loses only that check's read.
-    pub(crate) async fn wait<T>(
-        &mut self,
-        ticks: Option<&mut Interval>,
-        pending: bool,
-        due: impl Future<Output = T>,
-    ) -> Input<T> {
+    async fn wait<T>(&mut self, ticks: Option<&mut Interval>, pending: bool, due: impl Future<Output = T>) -> Input<T> {
         let Some(ticks) = ticks else {
             self.fleet.changed().await;
             return Input::Status;
@@ -219,29 +266,31 @@ impl Reloader {
         }
     }
 
-    pub(crate) fn running(&mut self, pending: Option<&Watched>, input: Input<Infallible>) -> State {
+    fn running(&mut self, pending: Option<Watched>, input: Input<Infallible>) -> State {
         match input {
-            Input::Checked(seen) => self.checked(pending, seen, |pending| State::Running { pending }),
+            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Running { pending }),
             Input::Storage => State::Reloading { backoff: None },
-            Input::Status => State::Running {
-                pending: pending.cloned(),
-            },
+            Input::Status => State::Running { pending },
             Input::Due(never) => match never {},
         }
     }
 
-    pub(crate) fn retrying(&mut self, retry: Retry, pending: Option<&Watched>, input: Input<()>) -> State {
+    fn retrying(&mut self, retry: Retry, pending: Option<Watched>, input: Input<()>) -> State {
         // A fresh change drops the backoff.
         match input {
-            Input::Checked(seen) => self.checked(pending, seen, |pending| State::Retrying { retry, pending }),
+            Input::Checked(seen) => self.checked(pending.as_ref(), seen, |pending| State::Retrying { retry, pending }),
             Input::Storage => State::Reloading { backoff: None },
-            Input::Status => State::Retrying {
-                retry,
-                pending: pending.cloned(),
-            },
+            Input::Status => State::Retrying { retry, pending },
             Input::Due(()) => State::Reloading {
                 backoff: Some(retry.delay),
             },
+        }
+    }
+
+    fn take_pending(&mut self) -> Option<Watched> {
+        match &mut self.state {
+            State::Running { pending } | State::Retrying { pending, .. } => pending.take(),
+            State::Reloading { .. } => None,
         }
     }
 
@@ -263,7 +312,7 @@ impl Reloader {
     }
 
     /// Reports how a reload ended, then retries a transient refusal.
-    pub(crate) fn reloaded(&mut self, reloaded: &Result<Reloaded, Refused>, backoff: Option<Duration>) -> State {
+    fn reloaded(&mut self, reloaded: &Result<Reloaded, Refused>, backoff: Option<Duration>) -> State {
         let retry = reloaded
             .as_ref()
             .is_err_and(Refused::transient)
@@ -343,7 +392,7 @@ impl Reloader {
     ///
     /// On error the watched contents read before the load stay, so an edit
     /// made during it is seen at the next tick.
-    pub(crate) async fn reload(&mut self) -> Result<Reloaded, Refused> {
+    async fn reload(&mut self) -> Result<Reloaded, Refused> {
         let documents = self.start.stored.documents().await.map_err(CheckError::Storage)?;
         let checked = self.start.drafts.load(documents).await;
         let warnings = match &checked {
@@ -482,16 +531,16 @@ async fn prepare(
 
 /// A transient refusal's next attempt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Retry {
+struct Retry {
     /// When it runs.
-    pub(crate) at: Instant,
+    at: Instant,
     /// Backoff before jitter.
     delay: Duration,
 }
 
 impl Retry {
     /// The attempt after one with backoff `previous`.
-    pub(crate) fn after(previous: Option<Duration>) -> Self {
+    fn after(previous: Option<Duration>) -> Self {
         let delay = previous.map_or(INTERVAL, |previous| (previous * 2).min(RETRY_MAX));
         Self {
             at: Instant::now() + jittered(delay),
@@ -590,6 +639,7 @@ pub(crate) mod tests {
     use crate::fleet::Fleet;
     use crate::metrics::Metrics;
     use crate::outcome::ReloadOutcome;
+    use crate::phase::Conditions;
     use crate::sources::Remounted;
     use crate::sources::tests::{call, http_config, keys, tools};
     use crate::storage::{BoxFuture, Storage, Stored};
@@ -1659,7 +1709,7 @@ pub(crate) mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        let state = reloader.running(Some(&seen), Input::Checked(Some(seen.clone())));
+        let state = reloader.running(Some(seen.clone()), Input::Checked(Some(seen.clone())));
 
         assert_eq!(state, State::Reloading { backoff: None });
         assert_eq!(reloader.watched(), seen, "taken as read");
@@ -1671,7 +1721,7 @@ pub(crate) mod tests {
         let first = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let second = edit(&dir, &reloader, &sqlite(&["sales", "crm", "hr"])).expect("new contents");
 
-        let state = reloader.running(Some(&first), Input::Checked(Some(second.clone())));
+        let state = reloader.running(Some(first), Input::Checked(Some(second.clone())));
 
         assert_eq!(state, State::Running { pending: Some(second) });
     }
@@ -1681,7 +1731,7 @@ pub(crate) mod tests {
         let Fixture { dir, mut reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
 
-        let state = reloader.running(Some(&seen), Input::Checked(None));
+        let state = reloader.running(Some(seen), Input::Checked(None));
 
         assert_eq!(state, State::Running { pending: None });
     }
@@ -1724,7 +1774,7 @@ pub(crate) mod tests {
         let seen = edit(&dir, &reloader, &sqlite(&["sales", "crm"])).expect("new contents");
         let retry = Retry::after(None);
 
-        let edited = reloader.retrying(retry, Some(&seen), Input::Checked(Some(seen.clone())));
+        let edited = reloader.retrying(retry, Some(seen.clone()), Input::Checked(Some(seen)));
         let stored = reloader.retrying(retry, None, Input::Storage);
 
         assert_eq!(edited, State::Reloading { backoff: None });
@@ -1788,6 +1838,81 @@ pub(crate) mod tests {
         let mut ticks = super::ticks();
         ticks.tick().await;
         ticks
+    }
+
+    pub(crate) fn reloading(reloader: &mut Reloader) {
+        reloader.state = State::Reloading { backoff: None };
+    }
+
+    pub(crate) fn retrying(reloader: &mut Reloader) -> tokio::time::Instant {
+        let retry = Retry::after(None);
+        reloader.state = State::Retrying { retry, pending: None };
+        retry.at
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_edit_advances_through_two_checks_and_a_reload_back_to_running() {
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+        let mut ticks = ticked().await;
+        std::fs::write(fixture.dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
+
+        let mut names = Vec::new();
+        for _ in 0..3 {
+            fixture.reloader.advance(Some(&mut ticks)).await;
+            names.push(fixture.reloader.name());
+        }
+
+        assert_eq!(names, ["running", "reloading", "running"]);
+        assert!(fixture.tools().await.contains(&"crm_read".to_owned()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn advance_waits_for_a_retry_until_it_is_due() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let at = retrying(&mut reloader);
+        let mut ticks = ticked().await;
+        while reloader.name() == "retrying" {
+            reloader.advance(Some(&mut ticks)).await;
+        }
+
+        assert!(tokio::time::Instant::now() >= at, "not before its time");
+        assert!(
+            matches!(
+                reloader.state,
+                State::Reloading {
+                    backoff: Some(INTERVAL)
+                }
+            ),
+            "{:?}",
+            reloader.state
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_conditions_follow_the_state() {
+        let Fixture {
+            dir: _dir,
+            mut reloader,
+            ..
+        } = Fixture::start(&sqlite(&["sales"])).await;
+        let running = reloader.conditions();
+        reloading(&mut reloader);
+        let reloading = reloader.conditions();
+        let at = retrying(&mut reloader);
+        let retrying = reloader.conditions();
+
+        let pending = |conditions: Conditions| (conditions.reload_pending, conditions.retry_at);
+        assert_eq!(pending(running), (false, None));
+        assert_eq!(pending(reloading), (true, None));
+        assert_eq!(pending(retrying), (true, Some(at)));
+        assert!(!retrying.degraded);
+
+        reloader.broken.insert("greeting".to_owned());
+        assert!(reloader.conditions().degraded);
     }
 
     #[tokio::test(start_paused = true)]
