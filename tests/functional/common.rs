@@ -1292,10 +1292,13 @@ where
     assert!(error.to_string().contains("omit `database`"), "{error}");
 }
 
-pub async fn test_uses_default_pool_for_matching_database<B: Fixture>() {
+pub async fn test_uses_default_pool_for_matching_database<B: Fixture>()
+where
+    for<'a> In<'a, B>: Backend,
+{
     let source = source::<B>(false, true, database::Config::DEFAULT_PAGE_SIZE);
 
-    let tables = names(&source, Kind::Table, None).await;
+    let tables = names(&In(&source, "app"), Kind::Table, None).await;
 
     assert!(
         tables.iter().any(|t| t == "users"),
