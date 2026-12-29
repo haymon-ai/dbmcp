@@ -60,7 +60,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --tests -- -D warnings
+      - run: cargo clippy --workspace --tests --features dbmcp/db-tests -- -D warnings
 
   rustdoc:
     name: Rustdoc
@@ -92,7 +92,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      - run: cargo nextest archive --workspace --tests --archive-file "$RUNNER_TEMP/nextest.tar.zst"
+      - run: cargo nextest archive --workspace --tests --features dbmcp/db-tests --archive-file "$RUNNER_TEMP/nextest.tar.zst"
       - uses: actions/upload-artifact@v7
         with:
           name: nextest-archive
@@ -110,7 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/nextest-archive
-      - run: cargo-nextest nextest run $NEXTEST_REUSE
+      # The archive holds the functional suites; the database jobs run them.
+      - run: cargo-nextest nextest run $NEXTEST_REUSE -E 'not binary_id(dbmcp::functional_*)'
 
   unit-windows:
     name: Unit Tests (windows-2025)
@@ -367,6 +368,6 @@ jobs:
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional_sqlite)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'binary_id(dbmcp::functional_sqlite)'
         env:
           DB_PATH: /tmp/app.db

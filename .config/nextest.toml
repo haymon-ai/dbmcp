@@ -2,11 +2,7 @@
 # The database suites share one seeded database, so they run one at a time.
 db = { max-threads = 1 }
 
-[profile.default]
-# The database suites need ./tests/run.sh or a CI service; select them with
-# --ignore-default-filter -E 'binary_id(...)'.
-default-filter = 'not binary_id(dbmcp::functional_*)'
-
+# The functional suites are built only with `--features dbmcp/db-tests`.
 [[profile.default.overrides]]
 filter = 'binary_id(dbmcp::functional_*) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
