@@ -1,4 +1,4 @@
-//! Integration tests for `dbmcp-privacy`, in one binary so the crate links one test executable.
+//! Integration tests for `dbmcp-privacy`.
 
 mod analyzer;
 mod anonymizer;

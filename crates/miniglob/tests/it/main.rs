@@ -1,4 +1,4 @@
-//! Integration tests for `dbmcp-miniglob`, in one binary so the crate links one test executable.
+//! Integration tests for `dbmcp-miniglob`.
 
 mod errors;
 mod expansion;

@@ -1,4 +1,4 @@
-//! Integration tests for `dbmcp-env`, in one binary so the crate links one test executable.
+//! Integration tests for `dbmcp-env`.
 
 mod layers;
 mod parse;
