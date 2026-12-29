@@ -20,7 +20,6 @@ use crate::{Connection, SqlError};
 /// Also caps the kill of a timed-out or cancelled statement.
 pub(crate) const GRACE: Duration = Duration::from_secs(5);
 
-/// [`GRACE`], or the value a test set through `testing::set_grace`.
 fn grace() -> Duration {
     #[cfg(feature = "testing")]
     if let Some(grace) = crate::testing::grace() {

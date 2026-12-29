@@ -27,11 +27,7 @@ use crate::throttle::{self, Wake};
 ///
 /// Both ureq's per-request limit and the exporter's retry deadline, so the
 /// one retry starts only inside it.
-#[cfg(not(test))]
-pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(2500);
-/// Short in tests, which wait it out on real sockets and threads.
-#[cfg(test)]
-pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(1000);
+pub(crate) const EXPORT_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 2500 });
 
 /// How long an idle connection to the default collector stays open for reuse.
 ///

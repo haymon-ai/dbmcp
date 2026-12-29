@@ -85,7 +85,6 @@ fn redactor(operator: privacy::Operator) -> Redactor {
 }
 
 fn replace(row: Value) -> Value {
-    // Built once per process: each build compiles every recognizer's patterns.
     static REPLACER: LazyLock<Redactor> = LazyLock::new(|| redactor(privacy::Operator::Replace));
     let mut rows = [row];
     REPLACER.apply(&mut rows).expect("redacts");

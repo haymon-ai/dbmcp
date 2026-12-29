@@ -177,7 +177,6 @@ const REDACTED: &[(&str, &str, &str)] = &[
     ("reisepassnummer", "L01X00T47", "PASSPORT_DE"),
 ];
 
-/// Built once per process: each build compiles every recognizer's patterns.
 fn replacer() -> &'static Redactor {
     static REPLACER: LazyLock<Redactor> = LazyLock::new(|| {
         let config = privacy::Config {

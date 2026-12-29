@@ -9,11 +9,7 @@ use tokio::sync::{Mutex, oneshot};
 use crate::telemetry::EXPORT_TIMEOUT;
 
 /// Upper bound on the exit export; the SDK's own wait ignores timeouts.
-#[cfg(not(test))]
-pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-/// Short in tests, which wait it out on real sockets and threads.
-#[cfg(test)]
-pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(1500);
+pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 1500 } else { 3000 });
 
 // Room for a failed exit export to log its error inside the bound.
 const _: () = assert!(EXPORT_TIMEOUT.as_millis() + 500 <= SHUTDOWN_TIMEOUT.as_millis());

@@ -10,6 +10,7 @@ use std::assert_matches;
 use std::collections::BTreeMap;
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
+use std::io::ErrorKind::{ConnectionRefused, TimedOut};
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -203,10 +204,7 @@ fn race_outcome(
         (Err(error), Err(want)) => assert_eq!(error.kind(), want),
         (result, _) => panic!("{result:?}"),
     }
-    assert!(
-        elapsed >= ms(low) && elapsed <= ms(low + SLACK_MS),
-        "elapsed {elapsed:?}"
-    );
+    within(elapsed, low, low + SLACK_MS);
     assert_eq!(attempts.len(), count);
 }
 
@@ -254,39 +252,27 @@ fn race_outcome_dead_v6_interleaved_before_v4() {
 
 #[test]
 fn race_outcome_all_refused() {
-    race_outcome(
-        &[refused(5); 12],
-        Some(3000),
-        Err(io::ErrorKind::ConnectionRefused),
-        60,
-        12,
-    );
+    race_outcome(&[refused(5); 12], Some(3000), Err(ConnectionRefused), 60, 12);
 }
 
 #[test]
 fn race_outcome_all_refused_no_deadline() {
-    race_outcome(
-        &[refused(5), refused(5)],
-        None,
-        Err(io::ErrorKind::ConnectionRefused),
-        10,
-        2,
-    );
+    race_outcome(&[refused(5), refused(5)], None, Err(ConnectionRefused), 10, 2);
 }
 
 #[test]
 fn race_outcome_all_dead() {
-    race_outcome(&[hang(), hang()], Some(600), Err(io::ErrorKind::TimedOut), 595, 2);
+    race_outcome(&[hang(), hang()], Some(600), Err(TimedOut), 595, 2);
 }
 
 #[test]
 fn race_outcome_success_after_the_deadline() {
-    race_outcome(&[ok(9000)], Some(500), Err(io::ErrorKind::TimedOut), 495, 1);
+    race_outcome(&[ok(9000)], Some(500), Err(TimedOut), 495, 1);
 }
 
 #[test]
 fn race_outcome_no_address() {
-    race_outcome(&[], Some(1000), Err(io::ErrorKind::ConnectionRefused), 0, 0);
+    race_outcome(&[], Some(1000), Err(ConnectionRefused), 0, 0);
 }
 
 /// Asserts attempts start at least one delay apart, never past `deadline`.

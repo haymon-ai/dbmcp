@@ -744,19 +744,15 @@ mod tests {
         assert_eq!(stats.string_leaves_scanned, 0);
     }
 
-    /// Levels of nesting, and the stack they run on: a recursive walk overflows
-    /// it with any frame of 27 bytes or more.
-    const DEEP_LEVELS: usize = 20_000;
-    const DEEP_STACK: usize = 512 * 1024;
-
     #[test]
     fn deep_nested_object_no_overflow() {
         let r = Redactor::with_defaults();
+        // A recursive walk over 20,000 levels overflows a 512 KiB stack.
         let walked = std::thread::Builder::new()
-            .stack_size(DEEP_STACK)
+            .stack_size(512 * 1024)
             .spawn(move || {
                 let mut v = Value::String("x".to_owned());
-                for _ in 0..DEEP_LEVELS {
+                for _ in 0..20_000 {
                     let mut map = serde_json::Map::new();
                     map.insert("a".to_owned(), v);
                     v = Value::Object(map);
