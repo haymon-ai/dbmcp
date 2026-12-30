@@ -246,7 +246,8 @@ impl App {
     pub fn run_with(mut self, options: LoadOptions) -> ExitCode {
         panic::hook();
         let runtime = runtime();
-        let result = runtime.block_on(lifecycle::run(&mut self, options));
+        // The future owns the app, so a storage, catalog or extension drops inside the runtime.
+        let result = runtime.block_on(async move { lifecycle::run(&mut self, options).await });
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
         runtime.shutdown_background();
