@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::{info, warn};
 
-use crate::check::{CheckError, Drafts};
+use crate::check::{self, CheckError, Drafts};
 use crate::extension::{Plugged, Reconfigure};
 use crate::fleet::Fleet;
 use crate::outcome::ReloadOutcome;
@@ -388,12 +388,7 @@ impl Reloader {
     async fn reload(&mut self) -> Result<Reloaded, Refused> {
         let documents = self.start.stored.documents().await.map_err(CheckError::Storage)?;
         let checked = self.start.drafts.load(documents).await;
-        let warnings = match &checked {
-            Ok((loaded, _)) => loaded.warnings.as_slice(),
-            Err(CheckError::Sections { warnings, .. }) => warnings,
-            Err(_) => &[],
-        };
-        for warning in warnings {
+        for warning in check::warnings(&checked) {
             warn!("{warning}");
         }
         let (loaded, sections) = checked?;
@@ -1313,6 +1308,25 @@ pub(crate) mod tests {
             assert!(matches!(refused, Err(Refused::Check(_))), "{root}: {refused:?}");
             assert!(tools(&fixture.server).await.contains(&"crm_read".to_owned()));
         }
+    }
+
+    #[tokio::test]
+    async fn a_reload_the_loader_refuses_logs_what_the_loader_warned_about() {
+        let log = Log::default();
+        let _logging = log.install();
+        let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
+
+        let edited = format!(
+            "log_level: '${{DBMCP_NEVER_SET_IN_TESTS}}'\ndatabase:\n  port: abc\n{}",
+            sqlite(&["sales"])
+        );
+        let refused = fixture.reload(&edited).await;
+
+        assert!(
+            matches!(refused, Err(Refused::Check(CheckError::Load(_)))),
+            "{refused:?}"
+        );
+        logs(&log, "\"DBMCP_NEVER_SET_IN_TESTS\" variable is not set").await;
     }
 
     #[tokio::test]

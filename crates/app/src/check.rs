@@ -144,14 +144,18 @@ impl Inputs {
     }
 }
 
-pub(crate) fn report(checked: &Result<(Loaded, Sections), CheckError>) -> ExitCode {
-    let warnings = match checked {
+/// Returns what the loader warned about, whether the config loaded or not.
+pub(crate) fn warnings(checked: &Result<(Loaded, Sections), CheckError>) -> &[String] {
+    match checked {
         Ok((loaded, _)) => &loaded.warnings,
         Err(error) => error.warnings(),
-    };
+    }
+}
+
+pub(crate) fn report(checked: &Result<(Loaded, Sections), CheckError>) -> ExitCode {
     // A closed pipe must not change the exit code.
     let mut stderr = std::io::stderr().lock();
-    for warning in warnings {
+    for warning in warnings(checked) {
         let _ = writeln!(stderr, "warning: {warning}");
     }
     match checked {
