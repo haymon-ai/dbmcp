@@ -252,7 +252,6 @@ fn host(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::process::Command;
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
@@ -308,23 +307,14 @@ mod tests {
     }
 
     fn run_child(url: &str, env: &[(&str, &str)]) {
-        let mut command = Command::new(std::env::current_exe().expect("test binary path"));
-        command.args([
-            "--exact",
-            "telemetry::tests::child_exports_once",
-            "--ignored",
-            "--nocapture",
-        ]);
+        let mut command = dbmcp_testing::process::rerun("telemetry::tests::child_exports_once");
+        command.args(["--ignored", "--nocapture"]);
         for name in PROXY_VARS {
             command.env_remove(name);
         }
         command.env(CHILD_URL, url).envs(env.iter().copied());
         let output = command.output().expect("child runs");
-        assert!(
-            output.status.success(),
-            "child failed: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
+        dbmcp_testing::process::assert_one_passed(&output);
     }
 
     fn resource_keys(seen: &Seen) -> BTreeMap<String, String> {

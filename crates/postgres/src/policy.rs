@@ -1001,11 +1001,7 @@ mod tests {
         use super::*;
 
         async fn seeded() -> sqlx::PgConnection {
-            let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-            let port = std::env::var("DBMCP_DB_PORT")
-                .ok()
-                .and_then(|port| port.parse().ok())
-                .unwrap_or(5432);
+            let (host, port) = dbmcp_testing::env::seeded();
             let options = sqlx::postgres::PgConnectOptions::new()
                 .host(&host)
                 .port(port)

@@ -246,7 +246,7 @@ mod tests {
     use super::*;
 
     fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
+        dbmcp_testing::data::path(&format!("ssh/{name}"))
     }
 
     fn ed25519() -> PublicKey {

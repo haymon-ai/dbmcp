@@ -151,7 +151,7 @@ mod tests {
     const PASSPHRASE: &str = "secret";
 
     fn fixture(name: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
+        dbmcp_testing::data::path(&format!("ssh/{name}"))
     }
 
     fn load(name: &str, passphrase: Option<&str>) -> Result<PrivateKey, SshError> {
@@ -255,23 +255,10 @@ mod tests {
     mod permissions {
         use std::io::Write as _;
         use std::os::unix::fs::PermissionsExt as _;
-        use std::sync::{Arc, Mutex};
+
+        use dbmcp_testing::log::Capture;
 
         use super::*;
-
-        #[derive(Clone, Default)]
-        struct Capture(Arc<Mutex<Vec<u8>>>);
-
-        impl std::io::Write for Capture {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().expect("capture lock").extend_from_slice(buf);
-                Ok(buf.len())
-            }
-
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
 
         fn logs_for_mode(mode: u32) -> String {
             let path = std::env::temp_dir().join(format!("dbmcp-ssh-key-{}-{mode:o}", std::process::id()));
@@ -281,15 +268,10 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("chmod");
 
             let capture = Capture::default();
-            let writer = capture.clone();
-            let subscriber = tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .with_ansi(false)
-                .finish();
-            tracing::subscriber::with_default(subscriber, || warn_if_key_exposed(&path));
+            tracing::subscriber::with_default(capture.subscriber(), || warn_if_key_exposed(&path));
             std::fs::remove_file(&path).expect("remove key");
 
-            String::from_utf8(capture.0.lock().expect("capture lock").clone()).expect("utf8")
+            capture.text()
         }
 
         #[test]

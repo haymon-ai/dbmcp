@@ -318,6 +318,7 @@ mod tests {
     use std::io::{Read as _, Write as _};
 
     use dbmcp_backend::testing;
+    use dbmcp_testing::log::Capture;
 
     use super::*;
 
@@ -352,36 +353,6 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
-    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().expect("capture lock").extend_from_slice(buf);
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Capture {
-        /// Sends this thread's log output to the capture until the guard drops.
-        fn install(&self) -> tracing::subscriber::DefaultGuard {
-            let writer = self.clone();
-            let subscriber = tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .with_ansi(false)
-                .finish();
-            tracing::subscriber::set_default(subscriber)
-        }
-
-        fn logs(&self) -> String {
-            String::from_utf8(self.0.lock().expect("capture lock").clone()).expect("utf8")
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn reset_that_never_finishes_closes_the_connection_hard_after_2s() {
         let capture = Capture::default();
@@ -395,7 +366,7 @@ mod tests {
             error.to_string(),
             "encountered unexpected or invalid data: session reset timed out"
         );
-        let logs = capture.logs();
+        let logs = capture.text();
         assert!(logs.contains("WARN"), "{logs}");
         assert!(
             logs.contains("session reset did not finish within 2s; closing the connection"),
@@ -413,7 +384,7 @@ mod tests {
             .expect_err("a broken connection must close hard");
 
         assert!(!error.to_string().contains("alice@example.com"), "{error}");
-        let logs = capture.logs();
+        let logs = capture.text();
         assert!(logs.contains("kind=io"), "{logs}");
         assert!(!logs.contains("alice@example.com"), "{logs}");
     }
@@ -428,7 +399,7 @@ mod tests {
             .expect("a database error closes the connection gracefully");
 
         assert!(!reuse, "a failed reset must close the connection");
-        let logs = capture.logs();
+        let logs = capture.text();
         assert!(logs.contains("WARN"), "{logs}");
         assert!(logs.contains("code=23505"), "{logs}");
         assert!(!logs.contains("alice@example.com"), "{logs}");

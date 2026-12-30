@@ -4,7 +4,7 @@
 //! reachable through the sshd container. The child inherits `DBMCP_DB_BACKEND`,
 //! `DBMCP_DB_HOST`, `DBMCP_DB_PORT`, and every `DBMCP_SSH_*` variable from the environment.
 //! Key tests drop `DBMCP_SSH_PASSWORD` and authenticate with the fixture keys
-//! in `crates/ssh/testdata`, authorised via `tests/ssh/authorized_keys`.
+//! in `crates/testing/data/ssh`, authorised via `tests/ssh/authorized_keys`.
 //! Host-key tests point `DBMCP_SSH_KNOWN_HOSTS` at a temporary file; some
 //! tests seed it with `ssh-keyscan`, which must be on `PATH`.
 //!
@@ -15,10 +15,11 @@
 
 use crate::{catalog, probe};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use dbmcp_testing::{data, env};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::transport::TokioChildProcess;
@@ -29,9 +30,8 @@ const PASSPHRASE: &str = "secret";
 
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn key(name: &str) -> String {
-    let root = std::env::var("CARGO_MANIFEST_DIR").expect("cargo test and nextest set CARGO_MANIFEST_DIR at run time");
-    format!("{root}/crates/ssh/testdata/{name}")
+fn key(name: &str) -> PathBuf {
+    data::path(&format!("ssh/{name}"))
 }
 
 /// Builds `dbmcp` with the inherited database and SSH environment.
@@ -40,7 +40,7 @@ fn command() -> tokio::process::Command {
         std::env::var_os("DBMCP_SSH_HOST").is_some(),
         "DBMCP_SSH_HOST must be set (run via ./tests/run.sh)"
     );
-    let mut command = probe::dbmcp();
+    let mut command = dbmcp_testing::process::dbmcp();
     command.env("DBMCP_DB_NAME", "app");
     command
 }
@@ -65,8 +65,8 @@ fn verifying_command(known_hosts: &Path, mode: &str) -> tokio::process::Command 
 }
 
 fn ssh_endpoint() -> (String, String) {
-    let host = std::env::var("DBMCP_SSH_HOST").expect("DBMCP_SSH_HOST");
-    let port = std::env::var("DBMCP_SSH_PORT").expect("DBMCP_SSH_PORT");
+    let host = env::var("DBMCP_SSH_HOST");
+    let port = env::var("DBMCP_SSH_PORT");
     (host, port)
 }
 
@@ -130,7 +130,7 @@ async fn read_query_succeeds_with_rsa_key() {
 
 #[tokio::test]
 async fn wrong_key_passphrase_fails_startup() {
-    let path = key("openssh_ed25519_enc");
+    let path = key("openssh_ed25519_enc").display().to_string();
     let output = key_command("openssh_ed25519_enc", Some("wrong"))
         .stdin(Stdio::null())
         .output()
@@ -317,7 +317,7 @@ async fn tool_error_names_ssh_failure() {
 
 #[tokio::test]
 async fn queries_recover_after_sshd_restart() {
-    let container = std::env::var("SSHD_CONTAINER").expect("SSHD_CONTAINER must be set (run via ./tests/run.sh)");
+    let container = env::var("SSHD_CONTAINER");
     let mut command = command();
     command.env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
     let (client, logs) = connect_with_logs(command).await;

@@ -752,19 +752,12 @@ mod tests {
         use std::time::Duration;
 
         if std::env::var_os(LIFECYCLE_CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().expect("test binary path"))
-                .args(["--exact", "app::tests::an_extension_sees_the_lifecycle_serve_then_stop"])
+            let output = dbmcp_testing::process::rerun("app::tests::an_extension_sees_the_lifecycle_serve_then_stop")
                 .env(LIFECYCLE_CHILD, "1")
                 .env("DO_NOT_TRACK", "1")
                 .output()
                 .expect("child runs");
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            // A filter that matches no test also exits successfully.
-            assert!(
-                output.status.success() && stdout.contains("1 passed"),
-                "child failed: {stdout}{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            dbmcp_testing::process::assert_one_passed(&output);
             return;
         }
         let listener = Listener::default();

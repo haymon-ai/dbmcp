@@ -200,12 +200,13 @@ fn set(node: &mut SpannedNode, path: &str, value: Node) {
 
 #[cfg(test)]
 mod tests {
+    use dbmcp_testing::PRIVACY_KEY;
     use serde_json::json;
 
     use super::*;
     use crate::error::{LoadError, LoadErrorKind};
     use crate::loader::Loaded;
-    use crate::loader::tests::{Fixture, PRIVACY_KEY_32};
+    use crate::loader::tests::Fixture;
 
     impl Fixture {
         #[track_caller]
@@ -326,7 +327,7 @@ mod tests {
             json!({"database": {"backend": "sqlite", "name": "shop.db"}}),
             json!({"ssh": {"host": "bastion", "user": "ops", "key": "~/id", "key_passphrase": "pw"}}),
             json!({"privacy": {"mode": "none"}}),
-            json!({"privacy": {"key": PRIVACY_KEY_32, "categories": ["contact", "financial"]}}),
+            json!({"privacy": {"key": PRIVACY_KEY, "categories": ["contact", "financial"]}}),
             json!({
                 "database": {"backend": "postgres", "name": "shop"},
                 "privacy": {"mode": "rules", "operator": "mask", "rules": {

@@ -193,14 +193,15 @@ pub(crate) mod tests {
 
     use dbmcp_config::{LoadOptions, load};
     use dbmcp_mcp::{Call, CallGuard, Check as Checked, Refusal, Verdict};
+    use dbmcp_testing::log::Capture;
+    use dbmcp_testing::net::{free_port, is_free};
     use dbmcp_types::{Source, SourceIdError, privacy};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::late::tests::{fixture_key, free, tunnelled as configured_tunnel};
-    use crate::reload::tests::{Log, free_port};
+    use crate::late::tests::{fixture_key, tunnelled as configured_tunnel};
     use crate::sources::tests::{call, configured, http_config, listed_tools, sqlite_memory, tools};
     use crate::storage::BoxFuture;
 
@@ -553,7 +554,7 @@ pub(crate) mod tests {
         let freed = fixture.change(delta(Vec::new(), &["1"], 3)).await;
 
         assert!(freed.is_empty(), "{freed:?}");
-        assert!(free(port), "nothing opened it");
+        assert!(is_free(port), "nothing opened it");
         let answer = fixture.run("read", "SELECT 1 AS one").await;
         assert_eq!(answer["structuredContent"]["rows"][0]["one"], 1, "{answer}");
     }
@@ -658,7 +659,7 @@ pub(crate) mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_outage_keeps_the_last_sources_and_is_logged_once() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let Fixture {
             fake, follower, server, ..
@@ -732,13 +733,13 @@ pub(crate) mod tests {
         };
 
         let late = Fixture::new(sources()).await;
-        assert!(free(ports[0]), "nothing opens before its first call");
+        assert!(is_free(ports[0]), "nothing opens before its first call");
         late.server.shutdown().await;
 
         let early = Fixture::with(sources(), Setup::Start, |server| server)
             .await
             .expect("one serves");
-        assert!(!free(ports[0]), "its tunnel listens");
+        assert!(!is_free(ports[0]), "its tunnel listens");
         assert!(early.fake.settled()[0].broken.is_empty(), "a tunnel is not a setting");
 
         std::fs::copy(fixture_key(), &missing).expect("copy the key");
@@ -772,7 +773,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_changed_source_is_set_up_in_the_background_and_a_silent_one_is_logged() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let port = free_port();
         let start = vec![tunnelled("1", "one", fixture_key(), port)];
@@ -788,7 +789,7 @@ pub(crate) mod tests {
         fixture.change(delta(vec![edited, silent], &[], 2)).await;
 
         tokio::time::timeout(Duration::from_secs(10), async {
-            while !log.text().contains("did not answer") || free(port) {
+            while !log.text().contains("did not answer") || is_free(port) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })

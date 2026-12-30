@@ -647,6 +647,7 @@ pub(crate) mod tests {
     use std::assert_matches;
     use std::fs;
 
+    use dbmcp_testing::PRIVACY_KEY;
     use secrecy::ExposeSecret;
     use tempfile::TempDir;
 
@@ -2151,8 +2152,6 @@ pub(crate) mod tests {
         assert!(loaded.config.http.is_none());
     }
 
-    pub(crate) const PRIVACY_KEY_32: &str = "0123456789abcdef0123456789abcdef";
-
     fn privacy_fixture(operator: &str) -> Fixture {
         Fixture::new()
             .env("DBMCP_PRIVACY_MODE", "full")
@@ -2161,13 +2160,10 @@ pub(crate) mod tests {
 
     #[test]
     fn privacy_key_is_kept_only_for_the_hash_operator() {
-        let privacy = privacy_section(&privacy_fixture("hash").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32));
-        assert_eq!(
-            privacy.key.as_ref().map(ExposeSecret::expose_secret),
-            Some(PRIVACY_KEY_32)
-        );
+        let privacy = privacy_section(&privacy_fixture("hash").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY));
+        assert_eq!(privacy.key.as_ref().map(ExposeSecret::expose_secret), Some(PRIVACY_KEY));
 
-        let privacy = privacy_section(&privacy_fixture("replace").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32));
+        let privacy = privacy_section(&privacy_fixture("replace").env("DBMCP_PRIVACY_KEY", PRIVACY_KEY));
         assert!(privacy.key.is_none());
     }
 
@@ -2195,10 +2191,7 @@ pub(crate) mod tests {
         assert!(privacy.key.is_none());
 
         let loaded = Fixture::new()
-            .config(
-                "dbmcp.yaml",
-                &format!("privacy:\n  mode: full\n  key: {PRIVACY_KEY_32}\n"),
-            )
+            .config("dbmcp.yaml", &format!("privacy:\n  mode: full\n  key: {PRIVACY_KEY}\n"))
             .ok();
         assert!(
             loaded.config.sources[0]
@@ -2768,16 +2761,13 @@ pub(crate) mod tests {
     fn privacy_key_is_kept_when_a_rule_hashes() {
         let hashing = "  rules:\n    emails:\n      columns: [def.shop.users.email]\n      entity: EMAIL_ADDRESS\n";
         let fixture = privacy_fixture("mask")
-            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
+            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY)
             .config("dbmcp.yaml", &format!("privacy:\n{hashing}      operator: hash\n"));
         let privacy = privacy_section(&fixture);
-        assert_eq!(
-            privacy.key.as_ref().map(ExposeSecret::expose_secret),
-            Some(PRIVACY_KEY_32)
-        );
+        assert_eq!(privacy.key.as_ref().map(ExposeSecret::expose_secret), Some(PRIVACY_KEY));
 
         let fixture = privacy_fixture("mask")
-            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
+            .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY)
             .config("dbmcp.yaml", &format!("privacy:\n{hashing}"));
         assert!(privacy_section(&fixture).key.is_none());
     }
@@ -2795,7 +2785,7 @@ pub(crate) mod tests {
             let fixture = Fixture::new()
                 .env("DBMCP_DB_BACKEND", backend)
                 .env("DBMCP_DB_NAME", name)
-                .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY_32)
+                .env("DBMCP_PRIVACY_KEY", PRIVACY_KEY)
                 .config(
                     "dbmcp.yaml",
                     &format!("privacy:\n  mode: full\n  rules:\n    emails:\n      columns: [{key}]\n      entity: EMAIL_ADDRESS\n"),

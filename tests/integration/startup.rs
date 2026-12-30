@@ -3,8 +3,6 @@
 //! Most cases start with a broken config and check the handshake answer; the
 //! rest cover `--check`, `--help` and `--version`.
 
-use crate::probe;
-
 use std::assert_matches;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -28,7 +26,7 @@ const HANDSHAKE: &str = concat!(
 
 /// Returns a `dbmcp` command with a clean environment and no telemetry.
 fn dbmcp(home: &Path) -> Command {
-    let mut command = probe::dbmcp();
+    let mut command = dbmcp_testing::process::dbmcp();
     command
         .env_clear()
         .env("DO_NOT_TRACK", "1")

@@ -5,10 +5,10 @@
 use crate::{backend, catalog, common, probe, rows};
 
 use common::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok, assert_timed_out,
-    built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys,
-    listed, masked_rows, names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests,
-    stored_k, stored_token, try_analyze, try_explain, try_list, try_read, try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, Server, analyze_ok, assert_timed_out, built_privacy, count_id,
+    count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys, listed, masked_rows,
+    names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
+    try_analyze, try_explain, try_list, try_read, try_write, write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
@@ -19,6 +19,7 @@ use dbmcp_source::types::{
     ExplainRequest, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteRequest, WriteResponse,
 };
 use dbmcp_sql::SqlError;
+use dbmcp_testing::PRIVACY_KEY;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use std::sync::Arc;
@@ -498,13 +499,11 @@ async fn server_version_num() -> i64 {
 }
 
 fn base_db_config(readonly: bool) -> database::Config {
+    let (host, port) = dbmcp_testing::env::seeded();
     database::Config {
         backend: database::Backend::Postgres,
-        host: std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-        port: std::env::var("DBMCP_DB_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(5432),
+        host,
+        port,
         user: std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| "postgres".into()),
         password: std::env::var("DBMCP_DB_PASSWORD").ok().map(Into::into),
         name: Some("app".into()),
@@ -2401,7 +2400,7 @@ fn ruled_source(user: Option<&str>, page_size: u16, rules: Vec<privacy::ColumnRu
             ..base
         },
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
         })),
@@ -3139,7 +3138,7 @@ async fn column_rules_apply_in_the_database_a_tool_selects() {
                 ..base_db_config(false)
             },
             built_privacy(Some(&privacy::Config {
-                key: Some(PRIVACY_TEST_KEY.into()),
+                key: Some(PRIVACY_KEY.into()),
                 rules: privacy::Rules::new(vec![rule]),
                 ..privacy::Config::default()
             })),
@@ -3605,32 +3604,12 @@ async fn session_reset_restores_time_zone_and_date_style() {
     assert_eq!(backend_pid(&source).await, pid, "the reset must keep the connection");
 }
 
-/// Captures log output written by `tracing_subscriber::fmt`.
-#[derive(Clone, Default)]
-struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("capture lock").extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn failed_session_reset_closes_the_connection() {
     // The pool's release task runs on this current-thread runtime, so it
     // logs to this thread's subscriber.
-    let capture = Capture::default();
-    let writer = capture.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let capture = dbmcp_testing::log::Capture::default();
+    let _guard = capture.install();
     let source = single_connection_source(0);
 
     // sqlx does not roll back a transaction it did not start, so `DISCARD ALL` fails.
@@ -3645,7 +3624,7 @@ async fn failed_session_reset_closes_the_connection() {
     assert_ne!(response.rows[0]["pid"], pid, "the connection must close");
     assert_eq!(response.rows[0]["fresh"], true, "no transaction may carry over");
 
-    let logs = String::from_utf8(capture.0.lock().expect("capture lock").clone()).expect("utf8");
+    let logs = capture.text();
     assert!(logs.contains("WARN"), "{logs}");
     assert!(logs.contains("code=25001"), "{logs}");
     assert!(!logs.contains("transaction block"), "{logs}");

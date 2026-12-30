@@ -876,10 +876,10 @@ mod tests {
     /// to stdout, which it returns.
     fn answered_once(test: &str, case: &str, line: &str, answers: usize) -> String {
         use std::io::Write as _;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
-        let mut child = Command::new(std::env::current_exe().expect("test binary path"))
-            .args(["--exact", &format!("lifecycle::tests::{test}"), "--nocapture"])
+        let mut child = dbmcp_testing::process::rerun(&format!("lifecycle::tests::{test}"))
+            .arg("--nocapture")
             .env(ANSWER_CHILD, case)
             // Only the load's environment may select the transport.
             .env_remove("DBMCP_TRANSPORT")
@@ -1092,7 +1092,7 @@ mod tests {
         use crate::follower::tests::Fake;
 
         let fake = Fake::new(Vec::new());
-        let port = crate::reload::tests::free_port();
+        let port = dbmcp_testing::net::free_port();
         let mut options = dbmcp_config::LoadOptions::default();
         let yaml = format!("transport: http\nhttp:\n  port: {port}\n");
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];

@@ -910,6 +910,7 @@ dependencies = [
  "dbmcp-sql",
  "dbmcp-sqlite",
  "dbmcp-telemetry",
+ "dbmcp-testing",
  "dbmcp-types",
  "indexmap",
  "insta",
@@ -919,8 +920,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -940,6 +939,7 @@ dependencies = [
  "dbmcp-sqlite",
  "dbmcp-ssh",
  "dbmcp-telemetry",
+ "dbmcp-testing",
  "dbmcp-types",
  "futures-util",
  "rmcp",
@@ -990,6 +990,7 @@ dependencies = [
  "boon",
  "dbmcp-env",
  "dbmcp-miniglob",
+ "dbmcp-testing",
  "dbmcp-types",
  "http",
  "indexmap",
@@ -1050,6 +1051,7 @@ dependencies = [
  "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-telemetry",
+ "dbmcp-testing",
  "dbmcp-truncate",
  "dbmcp-types",
  "moka",
@@ -1105,6 +1107,7 @@ dependencies = [
  "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-telemetry",
+ "dbmcp-testing",
  "dbmcp-truncate",
  "dbmcp-types",
  "moka",
@@ -1119,7 +1122,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -1210,6 +1212,7 @@ dependencies = [
  "dbmcp-source",
  "dbmcp-sql",
  "dbmcp-telemetry",
+ "dbmcp-testing",
  "dbmcp-truncate",
  "dbmcp-types",
  "futures-util",
@@ -1230,6 +1233,7 @@ name = "dbmcp-ssh"
 version = "0.27.0"
 dependencies = [
  "base64 0.23.1",
+ "dbmcp-testing",
  "dbmcp-types",
  "ring",
  "russh",
@@ -1238,7 +1242,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -1248,6 +1251,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "dbmcp-miniglob",
+ "dbmcp-testing",
  "dbmcp-types",
  "getrandom 0.4.4",
  "http",
@@ -1264,10 +1268,19 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "ureq",
  "ureq-eyeballs",
  "webpki-root-certs",
+]
+
+[[package]]
+name = "dbmcp-testing"
+version = "0.27.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

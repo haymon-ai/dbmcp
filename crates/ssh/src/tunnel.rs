@@ -684,6 +684,7 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
 
+    use dbmcp_testing::net::free_port;
     use russh::keys::ssh_key::private::Ed25519Keypair;
     use russh::keys::{load_public_key, load_secret_key};
     use russh::server::{self, Auth, ChannelOpenHandle, Msg, Server as _, Session, VerifiedPublicKey};
@@ -699,7 +700,7 @@ mod tests {
     const AUTHORIZED_KEYS: &[&str] = &["openssh_ed25519.pub", "openssh_ed25519_enc.pub", "openssh_rsa.pub"];
 
     fn fixture(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata").join(name)
+        dbmcp_testing::data::path(&format!("ssh/{name}"))
     }
 
     /// In-process SSH server accepting password/key auth and `direct-tcpip`.
@@ -886,11 +887,7 @@ mod tests {
 
     #[tokio::test]
     async fn starts_even_when_ssh_server_is_unreachable() {
-        let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind")
-            .local_addr()
-            .expect("addr");
+        let closed = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
         let tunnel = Tunnel::start(&ssh_config(closed), "127.0.0.1", 5432)
             .await
             .expect("listener binds without contacting ssh");
@@ -920,12 +917,7 @@ mod tests {
     #[tokio::test]
     async fn binds_requested_local_port() {
         let (ssh, _server) = start_ssh_server().await;
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind")
-            .local_addr()
-            .expect("addr")
-            .port();
+        let free = free_port();
         let config = ssh::Config {
             local_port: Some(free),
             ..ssh_config(ssh)
@@ -1507,12 +1499,7 @@ mod tests {
     #[tokio::test]
     async fn last_error_is_set_on_channel_open_failure() {
         let (ssh, _server) = start_ssh_server().await;
-        let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind")
-            .local_addr()
-            .expect("addr");
-        let tunnel = Tunnel::start(&ssh_config(ssh), "127.0.0.1", closed.port())
+        let tunnel = Tunnel::start(&ssh_config(ssh), "127.0.0.1", free_port())
             .await
             .expect("tunnel starts");
 

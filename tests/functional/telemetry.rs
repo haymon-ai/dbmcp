@@ -1,12 +1,11 @@
 //! Exports to an HTTPS collector through `telemetry.ssl_ca`.
 
-use crate::catalog::var;
-
 use std::collections::HashMap;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dbmcp_config::LoadOptions;
+use dbmcp_testing::env::var;
 use serde_json::Value;
 
 /// The collector's exports so far: its stdout lines that parse as JSON.

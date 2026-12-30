@@ -44,6 +44,8 @@ dbmcp-sql-lineage = { path = "crates/sql-lineage", version = "0.27.0" }
 dbmcp-sqlite = { path = "crates/sqlite", version = "0.27.0" }
 dbmcp-ssh = { path = "crates/ssh", version = "0.27.0" }
 dbmcp-telemetry = { path = "crates/telemetry", version = "0.27.0" }
+# No version: `cargo publish` drops a versionless dev-dependency.
+dbmcp-testing = { path = "crates/testing" }
 dbmcp-truncate = { path = "crates/truncate", version = "0.27.0" }
 dbmcp-types = { path = "crates/types", version = "0.27.0" }
 sqlx-json = { path = "crates/sqlx-json", version = "0.27.0" }
@@ -200,6 +202,7 @@ dbmcp-source = { workspace = true }
 dbmcp-sql = { workspace = true }
 dbmcp-sqlite = { workspace = true }
 dbmcp-telemetry = { workspace = true }
+dbmcp-testing = { workspace = true }
 dbmcp-types = { workspace = true }
 indexmap = { workspace = true }
 insta = { workspace = true }
@@ -207,8 +210,6 @@ rmcp = { workspace = true, features = ["client", "transport-child-process"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["process", "io-util", "net", "fs"] }
-tracing = { workspace = true }
-tracing-subscriber = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }

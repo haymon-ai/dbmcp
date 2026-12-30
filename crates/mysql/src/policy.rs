@@ -1199,11 +1199,7 @@ mod tests {
         use super::*;
 
         async fn seeded() -> sqlx::MySqlConnection {
-            let host = std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-            let port = std::env::var("DBMCP_DB_PORT")
-                .ok()
-                .and_then(|port| port.parse().ok())
-                .unwrap_or(3306);
+            let (host, port) = dbmcp_testing::env::seeded();
             let options = sqlx::mysql::MySqlConnectOptions::new()
                 .host(&host)
                 .port(port)

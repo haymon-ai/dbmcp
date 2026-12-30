@@ -1,14 +1,14 @@
 //! Serves a catalog from an app inside the test and follows its changes over HTTP.
 //! The app serves until its process ends, so each test needs its own process (nextest).
 
-use crate::probe;
-
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dbmcp_app::{App, Applied, BoxFuture, Catalog, Changes, Document, Entries, Listed, LoadOptions, Setup, Snapshot};
+use dbmcp_testing::env;
+use dbmcp_testing::net::{free_port, is_free};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -93,7 +93,7 @@ impl Served {
             wake: Notify::new(),
             applied: watch::Sender::default(),
         }));
-        let port = probe::free_port();
+        let port = free_port();
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new(
             "app.yaml",
@@ -166,31 +166,19 @@ impl Served {
     }
 }
 
-/// Binds instead of connecting: MySQL blocks a host after too many dropped connections.
-fn is_free(port: u16) -> bool {
-    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
-}
-
 async fn listens(port: u16) -> bool {
     TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok()
 }
 
-pub fn var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (run via ./tests/run.sh)"))
-}
-
-fn port_var(name: &str) -> u16 {
-    var(name).parse().expect("a port")
-}
-
 /// Settings that reach the seeded database `name`, through sshd in the SSH suite.
 fn seeded(name: &str) -> Value {
-    let backend = var("DBMCP_DB_BACKEND");
+    let backend = env::var("DBMCP_DB_BACKEND");
+    let (host, port) = env::seeded();
     let mut settings = json!({
         "database": {
             "backend": backend,
-            "host": var("DBMCP_DB_HOST"),
-            "port": port_var("DBMCP_DB_PORT"),
+            "host": host,
+            "port": port,
             "user": if backend == "postgres" { "postgres" } else { "root" },
             "name": name,
             // One connection, so its session tells whether the source was replaced.
@@ -200,9 +188,9 @@ fn seeded(name: &str) -> Value {
     if let Ok(host) = std::env::var("DBMCP_SSH_HOST") {
         settings["ssh"] = json!({
             "host": host,
-            "port": port_var("DBMCP_SSH_PORT"),
-            "user": var("DBMCP_SSH_USER"),
-            "password": var("DBMCP_SSH_PASSWORD"),
+            "port": env::port("DBMCP_SSH_PORT"),
+            "user": env::var("DBMCP_SSH_USER"),
+            "password": env::var("DBMCP_SSH_PASSWORD"),
             "strict_host_key_checking": "no",
         });
     }
@@ -221,14 +209,14 @@ fn silent(listener: &TcpListener) -> Value {
 
 /// The untouched sources keep their connections.
 pub async fn assert_follows_changes() {
-    let (database, session) = if var("DBMCP_DB_BACKEND") == "postgres" {
+    let (database, session) = if env::var("DBMCP_DB_BACKEND") == "postgres" {
         ("SELECT current_database() AS v", "SELECT pg_backend_pid() AS v")
     } else {
         ("SELECT DATABASE() AS v", "SELECT CONNECTION_ID() AS v")
     };
     let mut settings = seeded("app");
     let tunnel = settings.get_mut("ssh").map(|ssh| {
-        let port = probe::free_port();
+        let port = free_port();
         ssh["local_port"] = json!(port);
         port
     });
