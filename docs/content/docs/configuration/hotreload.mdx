@@ -5,6 +5,10 @@ description: Apply edits to dbmcp's config files and env files without a restart
 
 <Dbmcp /> watches the config files and env files it read at start. When one changes, it loads the configuration again and swaps in the sources that changed while it keeps serving. Hotreload is on by default.
 
+| YAML key | Env var | Type | Default | Description |
+|----------|---------|------|---------|-------------|
+| `hotreload` | `DBMCP_HOTRELOAD` | boolean | `true` | Reload the sources when a config or env file changes (restart-only) |
+
 ## What happens on an edit
 
 - **Every 2 seconds** <Dbmcp /> compares the contents of each config and env file it loaded. Saving in an editor, replacing the file, and a Kubernetes ConfigMap update all count; so does deleting the file. A changed file is reloaded once two checks in a row read it the same, so a save takes effect within about 4 seconds. A tool that writes a file in parts with a longer pause can still be caught midway: write to a temporary file and rename it over the config file instead. Without config files or env files there is nothing to watch.

@@ -15,7 +15,243 @@
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "DBMCP_CONFIG_FILE",
+          "description": "Comma-separated paths of YAML config files; later files win per setting"
+        },
+        {
+          "name": "DBMCP_ENV_FILE",
+          "description": "Comma-separated paths of env files; later files win"
+        },
+        {
+          "name": "DBMCP_HOTRELOAD",
+          "description": "Reload the sources when a config or env file that was read changes",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_BACKEND",
+          "description": "Database backend",
+          "default": "mysql",
+          "choices": ["mysql", "mariadb", "postgres", "sqlite"]
+        },
+        {
+          "name": "DBMCP_DB_HOST",
+          "description": "Database host, as seen from the SSH server when tunnelling",
+          "default": "localhost"
+        },
+        {
+          "name": "DBMCP_DB_PORT",
+          "description": "Database port (default: backend-dependent)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_USER",
+          "description": "Database user (default: backend-dependent)"
+        },
+        {
+          "name": "DBMCP_DB_PASSWORD",
+          "description": "Database password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_NAME",
+          "description": "Database name or SQLite file path"
+        },
+        {
+          "name": "DBMCP_DB_CHARSET",
+          "description": "Character set (MySQL/MariaDB only)"
+        },
+        {
+          "name": "DBMCP_DB_SSL",
+          "description": "Enable SSL for database connection",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CA",
+          "description": "Path to CA certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CERT",
+          "description": "Path to client certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_KEY",
+          "description": "Path to client key",
+          "format": "filepath",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_CERT",
+          "description": "Verify server certificate",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
+          "description": "Check that a verified server certificate names the database host",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_SSH_HOST",
+          "description": "SSH server host; enables the tunnel when set"
+        },
+        {
+          "name": "DBMCP_SSH_PORT",
+          "description": "SSH server port",
+          "format": "number",
+          "default": "22"
+        },
+        {
+          "name": "DBMCP_SSH_USER",
+          "description": "SSH user"
+        },
+        {
+          "name": "DBMCP_SSH_PASSWORD",
+          "description": "SSH password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KEY",
+          "description": "Path to SSH private key (OpenSSH, PKCS#1, PKCS#8, SEC1)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_KEY_PASSPHRASE",
+          "description": "Passphrase for the SSH private key",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KNOWN_HOSTS",
+          "description": "Path to known_hosts file (default: ~/.ssh/known_hosts)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
+          "description": "Host key policy: yes rejects unknown hosts, accept-new trusts on first use, no disables verification (insecure)",
+          "default": "yes",
+          "choices": ["yes", "accept-new", "no"]
+        },
+        {
+          "name": "DBMCP_SSH_KEEPALIVE_INTERVAL",
+          "description": "SSH keepalive interval in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_SSH_LOCAL_PORT",
+          "description": "Local tunnel port (default: ephemeral)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_READONLY",
+          "description": "Enable read-only mode",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_MAX_POOL_SIZE",
+          "description": "Maximum connection pool size",
+          "format": "number",
+          "default": "5"
+        },
+        {
+          "name": "DBMCP_DB_CONNECTION_TIMEOUT",
+          "description": "Connection timeout in seconds",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_QUERY_TIMEOUT",
+          "description": "Query execution timeout in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_DB_MAX_QUERY_TIMEOUT",
+          "description": "Largest per-call read or explain timeout in seconds; 0 means no cap (default: DBMCP_DB_QUERY_TIMEOUT)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_PAGE_SIZE",
+          "description": "Maximum items returned in a single paginated tool response (1-500)",
+          "format": "number",
+          "default": "100"
+        },
+        {
+          "name": "DBMCP_DB_MAX_CELL_CHARS",
+          "description": "Maximum characters per string value in query tool rows (0 disables)",
+          "format": "number",
+          "default": "4096"
+        },
+        {
+          "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
+          "description": "Maximum characters of one query tool text result (0 disables)",
+          "format": "number",
+          "default": "32000"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODE",
+          "description": "Privacy of query tool output: none, rules (column rules only), or full (rules plus detection)",
+          "default": "full",
+          "choices": ["none", "rules", "full"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_OPERATOR",
+          "description": "Operator applied to detected PII spans",
+          "default": "hash",
+          "choices": ["replace", "mask", "redact", "hash"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_KEY",
+          "description": "HMAC key for the hash operator, at least 32 bytes (default: random per process)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_PRIVACY_CATEGORIES",
+          "description": "Comma-separated PII categories to detect (default: all). Values: personal, financial, government, contact, network, digital-identity, crypto"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODEL",
+          "description": "Path to the NER model directory; setting it turns the ML/NER pass on under full (person, location, organization, NRP & facility detection)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_LOG_LEVEL",
+          "description": "Log level: error, warn, info, debug, trace",
+          "default": "info",
+          "choices": ["error", "warn", "info", "debug", "trace"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_MODE",
+          "description": "Usage metrics: otlp exports over OTLP/HTTP, log prints the request to stderr and sends nothing, off sends nothing",
+          "default": "off",
+          "choices": ["otlp", "log", "off"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_ENDPOINT",
+          "description": "Base URL of your own OTLP collector, without /v1/metrics (default: the default collector)"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_HEADERS",
+          "description": "Request headers for your own collector as comma-separated key=value pairs (percent-encoded)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_TELEMETRY_SSL_CA",
+          "description": "Extra CA certificate for an https telemetry endpoint",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+          "description": "Extra resource attributes for your own collector as comma-separated key=value pairs (percent-encoded)"
+        }
+      ]
     },
     {
       "registryType": "oci",
@@ -61,6 +297,240 @@
           "description": "Allow a non-loopback bind without DBMCP_HTTP_AUTH_TOKEN (only behind an authenticating reverse proxy)",
           "format": "boolean",
           "default": "false"
+        },
+        {
+          "name": "DBMCP_CONFIG_FILE",
+          "description": "Comma-separated paths of YAML config files; later files win per setting"
+        },
+        {
+          "name": "DBMCP_ENV_FILE",
+          "description": "Comma-separated paths of env files; later files win"
+        },
+        {
+          "name": "DBMCP_HOTRELOAD",
+          "description": "Reload the sources when a config or env file that was read changes",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_BACKEND",
+          "description": "Database backend",
+          "default": "mysql",
+          "choices": ["mysql", "mariadb", "postgres", "sqlite"]
+        },
+        {
+          "name": "DBMCP_DB_HOST",
+          "description": "Database host, as seen from the SSH server when tunnelling",
+          "default": "localhost"
+        },
+        {
+          "name": "DBMCP_DB_PORT",
+          "description": "Database port (default: backend-dependent)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_USER",
+          "description": "Database user (default: backend-dependent)"
+        },
+        {
+          "name": "DBMCP_DB_PASSWORD",
+          "description": "Database password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_NAME",
+          "description": "Database name or SQLite file path"
+        },
+        {
+          "name": "DBMCP_DB_CHARSET",
+          "description": "Character set (MySQL/MariaDB only)"
+        },
+        {
+          "name": "DBMCP_DB_SSL",
+          "description": "Enable SSL for database connection",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CA",
+          "description": "Path to CA certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CERT",
+          "description": "Path to client certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_KEY",
+          "description": "Path to client key",
+          "format": "filepath",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_CERT",
+          "description": "Verify server certificate",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
+          "description": "Check that a verified server certificate names the database host",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_SSH_HOST",
+          "description": "SSH server host; enables the tunnel when set"
+        },
+        {
+          "name": "DBMCP_SSH_PORT",
+          "description": "SSH server port",
+          "format": "number",
+          "default": "22"
+        },
+        {
+          "name": "DBMCP_SSH_USER",
+          "description": "SSH user"
+        },
+        {
+          "name": "DBMCP_SSH_PASSWORD",
+          "description": "SSH password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KEY",
+          "description": "Path to SSH private key (OpenSSH, PKCS#1, PKCS#8, SEC1)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_KEY_PASSPHRASE",
+          "description": "Passphrase for the SSH private key",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KNOWN_HOSTS",
+          "description": "Path to known_hosts file (default: ~/.ssh/known_hosts)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
+          "description": "Host key policy: yes rejects unknown hosts, accept-new trusts on first use, no disables verification (insecure)",
+          "default": "yes",
+          "choices": ["yes", "accept-new", "no"]
+        },
+        {
+          "name": "DBMCP_SSH_KEEPALIVE_INTERVAL",
+          "description": "SSH keepalive interval in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_SSH_LOCAL_PORT",
+          "description": "Local tunnel port (default: ephemeral)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_READONLY",
+          "description": "Enable read-only mode",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_MAX_POOL_SIZE",
+          "description": "Maximum connection pool size",
+          "format": "number",
+          "default": "5"
+        },
+        {
+          "name": "DBMCP_DB_CONNECTION_TIMEOUT",
+          "description": "Connection timeout in seconds",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_QUERY_TIMEOUT",
+          "description": "Query execution timeout in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_DB_MAX_QUERY_TIMEOUT",
+          "description": "Largest per-call read or explain timeout in seconds; 0 means no cap (default: DBMCP_DB_QUERY_TIMEOUT)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_PAGE_SIZE",
+          "description": "Maximum items returned in a single paginated tool response (1-500)",
+          "format": "number",
+          "default": "100"
+        },
+        {
+          "name": "DBMCP_DB_MAX_CELL_CHARS",
+          "description": "Maximum characters per string value in query tool rows (0 disables)",
+          "format": "number",
+          "default": "4096"
+        },
+        {
+          "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
+          "description": "Maximum characters of one query tool text result (0 disables)",
+          "format": "number",
+          "default": "32000"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODE",
+          "description": "Privacy of query tool output: none, rules (column rules only), or full (rules plus detection)",
+          "default": "full",
+          "choices": ["none", "rules", "full"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_OPERATOR",
+          "description": "Operator applied to detected PII spans",
+          "default": "hash",
+          "choices": ["replace", "mask", "redact", "hash"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_KEY",
+          "description": "HMAC key for the hash operator, at least 32 bytes (default: random per process)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_PRIVACY_CATEGORIES",
+          "description": "Comma-separated PII categories to detect (default: all). Values: personal, financial, government, contact, network, digital-identity, crypto"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODEL",
+          "description": "Path to the NER model directory; setting it turns the ML/NER pass on under full (person, location, organization, NRP & facility detection)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_LOG_LEVEL",
+          "description": "Log level: error, warn, info, debug, trace",
+          "default": "info",
+          "choices": ["error", "warn", "info", "debug", "trace"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_MODE",
+          "description": "Usage metrics: otlp exports over OTLP/HTTP, log prints the request to stderr and sends nothing, off sends nothing",
+          "default": "off",
+          "choices": ["otlp", "log", "off"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_ENDPOINT",
+          "description": "Base URL of your own OTLP collector, without /v1/metrics (default: the default collector)"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_HEADERS",
+          "description": "Request headers for your own collector as comma-separated key=value pairs (percent-encoded)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_TELEMETRY_SSL_CA",
+          "description": "Extra CA certificate for an https telemetry endpoint",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+          "description": "Extra resource attributes for your own collector as comma-separated key=value pairs (percent-encoded)"
         }
       ]
     },
@@ -70,7 +540,243 @@
       "version": "0.27.0",
       "transport": {
         "type": "stdio"
-      }
+      },
+      "environmentVariables": [
+        {
+          "name": "DBMCP_CONFIG_FILE",
+          "description": "Comma-separated paths of YAML config files; later files win per setting"
+        },
+        {
+          "name": "DBMCP_ENV_FILE",
+          "description": "Comma-separated paths of env files; later files win"
+        },
+        {
+          "name": "DBMCP_HOTRELOAD",
+          "description": "Reload the sources when a config or env file that was read changes",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_BACKEND",
+          "description": "Database backend",
+          "default": "mysql",
+          "choices": ["mysql", "mariadb", "postgres", "sqlite"]
+        },
+        {
+          "name": "DBMCP_DB_HOST",
+          "description": "Database host, as seen from the SSH server when tunnelling",
+          "default": "localhost"
+        },
+        {
+          "name": "DBMCP_DB_PORT",
+          "description": "Database port (default: backend-dependent)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_USER",
+          "description": "Database user (default: backend-dependent)"
+        },
+        {
+          "name": "DBMCP_DB_PASSWORD",
+          "description": "Database password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_NAME",
+          "description": "Database name or SQLite file path"
+        },
+        {
+          "name": "DBMCP_DB_CHARSET",
+          "description": "Character set (MySQL/MariaDB only)"
+        },
+        {
+          "name": "DBMCP_DB_SSL",
+          "description": "Enable SSL for database connection",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CA",
+          "description": "Path to CA certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CERT",
+          "description": "Path to client certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_KEY",
+          "description": "Path to client key",
+          "format": "filepath",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_CERT",
+          "description": "Verify server certificate",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
+          "description": "Check that a verified server certificate names the database host",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_SSH_HOST",
+          "description": "SSH server host; enables the tunnel when set"
+        },
+        {
+          "name": "DBMCP_SSH_PORT",
+          "description": "SSH server port",
+          "format": "number",
+          "default": "22"
+        },
+        {
+          "name": "DBMCP_SSH_USER",
+          "description": "SSH user"
+        },
+        {
+          "name": "DBMCP_SSH_PASSWORD",
+          "description": "SSH password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KEY",
+          "description": "Path to SSH private key (OpenSSH, PKCS#1, PKCS#8, SEC1)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_KEY_PASSPHRASE",
+          "description": "Passphrase for the SSH private key",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KNOWN_HOSTS",
+          "description": "Path to known_hosts file (default: ~/.ssh/known_hosts)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
+          "description": "Host key policy: yes rejects unknown hosts, accept-new trusts on first use, no disables verification (insecure)",
+          "default": "yes",
+          "choices": ["yes", "accept-new", "no"]
+        },
+        {
+          "name": "DBMCP_SSH_KEEPALIVE_INTERVAL",
+          "description": "SSH keepalive interval in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_SSH_LOCAL_PORT",
+          "description": "Local tunnel port (default: ephemeral)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_READONLY",
+          "description": "Enable read-only mode",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_MAX_POOL_SIZE",
+          "description": "Maximum connection pool size",
+          "format": "number",
+          "default": "5"
+        },
+        {
+          "name": "DBMCP_DB_CONNECTION_TIMEOUT",
+          "description": "Connection timeout in seconds",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_QUERY_TIMEOUT",
+          "description": "Query execution timeout in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_DB_MAX_QUERY_TIMEOUT",
+          "description": "Largest per-call read or explain timeout in seconds; 0 means no cap (default: DBMCP_DB_QUERY_TIMEOUT)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_PAGE_SIZE",
+          "description": "Maximum items returned in a single paginated tool response (1-500)",
+          "format": "number",
+          "default": "100"
+        },
+        {
+          "name": "DBMCP_DB_MAX_CELL_CHARS",
+          "description": "Maximum characters per string value in query tool rows (0 disables)",
+          "format": "number",
+          "default": "4096"
+        },
+        {
+          "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
+          "description": "Maximum characters of one query tool text result (0 disables)",
+          "format": "number",
+          "default": "32000"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODE",
+          "description": "Privacy of query tool output: none, rules (column rules only), or full (rules plus detection)",
+          "default": "full",
+          "choices": ["none", "rules", "full"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_OPERATOR",
+          "description": "Operator applied to detected PII spans",
+          "default": "hash",
+          "choices": ["replace", "mask", "redact", "hash"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_KEY",
+          "description": "HMAC key for the hash operator, at least 32 bytes (default: random per process)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_PRIVACY_CATEGORIES",
+          "description": "Comma-separated PII categories to detect (default: all). Values: personal, financial, government, contact, network, digital-identity, crypto"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODEL",
+          "description": "Path to the NER model directory; setting it turns the ML/NER pass on under full (person, location, organization, NRP & facility detection)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_LOG_LEVEL",
+          "description": "Log level: error, warn, info, debug, trace",
+          "default": "info",
+          "choices": ["error", "warn", "info", "debug", "trace"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_MODE",
+          "description": "Usage metrics: otlp exports over OTLP/HTTP, log prints the request to stderr and sends nothing, off sends nothing",
+          "default": "off",
+          "choices": ["otlp", "log", "off"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_ENDPOINT",
+          "description": "Base URL of your own OTLP collector, without /v1/metrics (default: the default collector)"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_HEADERS",
+          "description": "Request headers for your own collector as comma-separated key=value pairs (percent-encoded)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_TELEMETRY_SSL_CA",
+          "description": "Extra CA certificate for an https telemetry endpoint",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+          "description": "Extra resource attributes for your own collector as comma-separated key=value pairs (percent-encoded)"
+        }
+      ]
     },
     {
       "registryType": "cargo",
@@ -79,192 +785,243 @@
       "version": "0.27.0",
       "transport": {
         "type": "stdio"
-      }
-    }
-  ],
-  "environmentVariables": [
-    {
-      "name": "DBMCP_DB_BACKEND",
-      "description": "Database backend (mysql, mariadb, postgres, sqlite)",
-      "isRequired": true
-    },
-    {
-      "name": "DBMCP_DB_HOST",
-      "description": "Database host, as seen from the SSH server when tunnelling (default: 127.0.0.1)"
-    },
-    {
-      "name": "DBMCP_DB_PORT",
-      "description": "Database port (default: backend-dependent)"
-    },
-    {
-      "name": "DBMCP_DB_USER",
-      "description": "Database user (default: backend-dependent)"
-    },
-    {
-      "name": "DBMCP_DB_PASSWORD",
-      "description": "Database password",
-      "isSecret": true
-    },
-    {
-      "name": "DBMCP_DB_NAME",
-      "description": "Database name or SQLite file path"
-    },
-    {
-      "name": "DBMCP_DB_CHARSET",
-      "description": "Character set (MySQL/MariaDB only)"
-    },
-    {
-      "name": "DBMCP_DB_SSL",
-      "description": "Enable SSL for database connection",
-      "format": "boolean",
-      "default": "false"
-    },
-    {
-      "name": "DBMCP_DB_SSL_CA",
-      "description": "Path to CA certificate",
-      "format": "filepath"
-    },
-    {
-      "name": "DBMCP_DB_SSL_CERT",
-      "description": "Path to client certificate",
-      "format": "filepath"
-    },
-    {
-      "name": "DBMCP_DB_SSL_KEY",
-      "description": "Path to client key",
-      "format": "filepath",
-      "isSecret": true
-    },
-    {
-      "name": "DBMCP_DB_SSL_VERIFY_CERT",
-      "description": "Verify server certificate",
-      "format": "boolean",
-      "default": "true"
-    },
-    {
-      "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
-      "description": "Check that a verified server certificate names the database host",
-      "format": "boolean",
-      "default": "true"
-    },
-    {
-      "name": "DBMCP_SSH_HOST",
-      "description": "SSH server host; enables the tunnel when set"
-    },
-    {
-      "name": "DBMCP_SSH_PORT",
-      "description": "SSH server port",
-      "format": "number",
-      "default": "22"
-    },
-    {
-      "name": "DBMCP_SSH_USER",
-      "description": "SSH user"
-    },
-    {
-      "name": "DBMCP_SSH_PASSWORD",
-      "description": "SSH password",
-      "isSecret": true
-    },
-    {
-      "name": "DBMCP_SSH_KEY",
-      "description": "Path to SSH private key (OpenSSH, PKCS#1, PKCS#8, SEC1)",
-      "format": "filepath"
-    },
-    {
-      "name": "DBMCP_SSH_KEY_PASSPHRASE",
-      "description": "Passphrase for the SSH private key",
-      "isSecret": true
-    },
-    {
-      "name": "DBMCP_SSH_KNOWN_HOSTS",
-      "description": "Path to known_hosts file (default: ~/.ssh/known_hosts)",
-      "format": "filepath"
-    },
-    {
-      "name": "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
-      "description": "Host key policy: yes rejects unknown hosts, accept-new trusts on first use, no disables verification (insecure)",
-      "default": "yes",
-      "choices": ["yes", "accept-new", "no"]
-    },
-    {
-      "name": "DBMCP_SSH_KEEPALIVE_INTERVAL",
-      "description": "SSH keepalive interval in seconds (0 disables)",
-      "format": "number",
-      "default": "30"
-    },
-    {
-      "name": "DBMCP_SSH_LOCAL_PORT",
-      "description": "Local tunnel port (default: ephemeral)",
-      "format": "number"
-    },
-    {
-      "name": "DBMCP_DB_READONLY",
-      "description": "Enable read-only mode",
-      "format": "boolean",
-      "default": "true"
-    },
-    {
-      "name": "DBMCP_DB_MAX_POOL_SIZE",
-      "description": "Maximum connection pool size",
-      "format": "number",
-      "default": "5"
-    },
-    {
-      "name": "DBMCP_DB_CONNECTION_TIMEOUT",
-      "description": "Connection timeout in seconds",
-      "format": "number"
-    },
-    {
-      "name": "DBMCP_DB_QUERY_TIMEOUT",
-      "description": "Query execution timeout in seconds",
-      "format": "number",
-      "default": "30"
-    },
-    {
-      "name": "DBMCP_DB_PAGE_SIZE",
-      "description": "Maximum items returned in a single paginated tool response (1-500)",
-      "format": "number",
-      "default": "100"
-    },
-    {
-      "name": "DBMCP_DB_MAX_CELL_CHARS",
-      "description": "Maximum characters per string value in query tool rows (0 disables)",
-      "format": "number",
-      "default": "4096"
-    },
-    {
-      "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
-      "description": "Maximum characters of one query tool text result (0 disables)",
-      "format": "number",
-      "default": "32000"
-    },
-    {
-      "name": "DBMCP_PRIVACY_MODE",
-      "description": "Privacy of query tool output: none, rules (column rules only), or full (rules plus detection)",
-      "default": "full",
-      "choices": ["none", "rules", "full"]
-    },
-    {
-      "name": "DBMCP_PRIVACY_OPERATOR",
-      "description": "Operator applied to detected PII spans",
-      "default": "hash",
-      "choices": ["replace", "mask", "redact", "hash"]
-    },
-    {
-      "name": "DBMCP_PRIVACY_CATEGORIES",
-      "description": "Comma-separated PII categories to detect (default: all). Values: personal, financial, government, contact, network, digital-identity, crypto"
-    },
-    {
-      "name": "DBMCP_PRIVACY_MODEL",
-      "description": "Path to the NER model directory; setting it turns the ML/NER pass on under full (person, location, organization, NRP & facility detection)",
-      "format": "filepath"
-    },
-    {
-      "name": "DBMCP_LOG_LEVEL",
-      "description": "Log level: error, warn, info, debug, trace",
-      "default": "info",
-      "choices": ["error", "warn", "info", "debug", "trace"]
+      },
+      "environmentVariables": [
+        {
+          "name": "DBMCP_CONFIG_FILE",
+          "description": "Comma-separated paths of YAML config files; later files win per setting"
+        },
+        {
+          "name": "DBMCP_ENV_FILE",
+          "description": "Comma-separated paths of env files; later files win"
+        },
+        {
+          "name": "DBMCP_HOTRELOAD",
+          "description": "Reload the sources when a config or env file that was read changes",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_BACKEND",
+          "description": "Database backend",
+          "default": "mysql",
+          "choices": ["mysql", "mariadb", "postgres", "sqlite"]
+        },
+        {
+          "name": "DBMCP_DB_HOST",
+          "description": "Database host, as seen from the SSH server when tunnelling",
+          "default": "localhost"
+        },
+        {
+          "name": "DBMCP_DB_PORT",
+          "description": "Database port (default: backend-dependent)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_USER",
+          "description": "Database user (default: backend-dependent)"
+        },
+        {
+          "name": "DBMCP_DB_PASSWORD",
+          "description": "Database password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_NAME",
+          "description": "Database name or SQLite file path"
+        },
+        {
+          "name": "DBMCP_DB_CHARSET",
+          "description": "Character set (MySQL/MariaDB only)"
+        },
+        {
+          "name": "DBMCP_DB_SSL",
+          "description": "Enable SSL for database connection",
+          "format": "boolean",
+          "default": "false"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CA",
+          "description": "Path to CA certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_CERT",
+          "description": "Path to client certificate",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_DB_SSL_KEY",
+          "description": "Path to client key",
+          "format": "filepath",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_CERT",
+          "description": "Verify server certificate",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_SSL_VERIFY_IDENTITY",
+          "description": "Check that a verified server certificate names the database host",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_SSH_HOST",
+          "description": "SSH server host; enables the tunnel when set"
+        },
+        {
+          "name": "DBMCP_SSH_PORT",
+          "description": "SSH server port",
+          "format": "number",
+          "default": "22"
+        },
+        {
+          "name": "DBMCP_SSH_USER",
+          "description": "SSH user"
+        },
+        {
+          "name": "DBMCP_SSH_PASSWORD",
+          "description": "SSH password",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KEY",
+          "description": "Path to SSH private key (OpenSSH, PKCS#1, PKCS#8, SEC1)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_KEY_PASSPHRASE",
+          "description": "Passphrase for the SSH private key",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_SSH_KNOWN_HOSTS",
+          "description": "Path to known_hosts file (default: ~/.ssh/known_hosts)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_SSH_STRICT_HOST_KEY_CHECKING",
+          "description": "Host key policy: yes rejects unknown hosts, accept-new trusts on first use, no disables verification (insecure)",
+          "default": "yes",
+          "choices": ["yes", "accept-new", "no"]
+        },
+        {
+          "name": "DBMCP_SSH_KEEPALIVE_INTERVAL",
+          "description": "SSH keepalive interval in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_SSH_LOCAL_PORT",
+          "description": "Local tunnel port (default: ephemeral)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_READONLY",
+          "description": "Enable read-only mode",
+          "format": "boolean",
+          "default": "true"
+        },
+        {
+          "name": "DBMCP_DB_MAX_POOL_SIZE",
+          "description": "Maximum connection pool size",
+          "format": "number",
+          "default": "5"
+        },
+        {
+          "name": "DBMCP_DB_CONNECTION_TIMEOUT",
+          "description": "Connection timeout in seconds",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_QUERY_TIMEOUT",
+          "description": "Query execution timeout in seconds (0 disables)",
+          "format": "number",
+          "default": "30"
+        },
+        {
+          "name": "DBMCP_DB_MAX_QUERY_TIMEOUT",
+          "description": "Largest per-call read or explain timeout in seconds; 0 means no cap (default: DBMCP_DB_QUERY_TIMEOUT)",
+          "format": "number"
+        },
+        {
+          "name": "DBMCP_DB_PAGE_SIZE",
+          "description": "Maximum items returned in a single paginated tool response (1-500)",
+          "format": "number",
+          "default": "100"
+        },
+        {
+          "name": "DBMCP_DB_MAX_CELL_CHARS",
+          "description": "Maximum characters per string value in query tool rows (0 disables)",
+          "format": "number",
+          "default": "4096"
+        },
+        {
+          "name": "DBMCP_DB_MAX_RESPONSE_CHARS",
+          "description": "Maximum characters of one query tool text result (0 disables)",
+          "format": "number",
+          "default": "32000"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODE",
+          "description": "Privacy of query tool output: none, rules (column rules only), or full (rules plus detection)",
+          "default": "full",
+          "choices": ["none", "rules", "full"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_OPERATOR",
+          "description": "Operator applied to detected PII spans",
+          "default": "hash",
+          "choices": ["replace", "mask", "redact", "hash"]
+        },
+        {
+          "name": "DBMCP_PRIVACY_KEY",
+          "description": "HMAC key for the hash operator, at least 32 bytes (default: random per process)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_PRIVACY_CATEGORIES",
+          "description": "Comma-separated PII categories to detect (default: all). Values: personal, financial, government, contact, network, digital-identity, crypto"
+        },
+        {
+          "name": "DBMCP_PRIVACY_MODEL",
+          "description": "Path to the NER model directory; setting it turns the ML/NER pass on under full (person, location, organization, NRP & facility detection)",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_LOG_LEVEL",
+          "description": "Log level: error, warn, info, debug, trace",
+          "default": "info",
+          "choices": ["error", "warn", "info", "debug", "trace"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_MODE",
+          "description": "Usage metrics: otlp exports over OTLP/HTTP, log prints the request to stderr and sends nothing, off sends nothing",
+          "default": "off",
+          "choices": ["otlp", "log", "off"]
+        },
+        {
+          "name": "DBMCP_TELEMETRY_ENDPOINT",
+          "description": "Base URL of your own OTLP collector, without /v1/metrics (default: the default collector)"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_HEADERS",
+          "description": "Request headers for your own collector as comma-separated key=value pairs (percent-encoded)",
+          "isSecret": true
+        },
+        {
+          "name": "DBMCP_TELEMETRY_SSL_CA",
+          "description": "Extra CA certificate for an https telemetry endpoint",
+          "format": "filepath"
+        },
+        {
+          "name": "DBMCP_TELEMETRY_RESOURCE_ATTRIBUTES",
+          "description": "Extra resource attributes for your own collector as comma-separated key=value pairs (percent-encoded)"
+        }
+      ]
     }
   ]
 }

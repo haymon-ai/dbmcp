@@ -21,8 +21,9 @@ replicaCount: 1
 # environment variables, which win over this file; entries in http.allowed_hosts
 # are added to the Service DNS names, localhost, and the Ingress hosts.
 # Keep secrets out of it: use `auth`, `database.password`, or `existingSecret` below.
-# Set DBMCP_PRIVACY_KEY from a Secret through `extraEnv` (`secretKeyRef`), so
-# hash tokens stay stable across replicas and rollouts.
+# Set other secrets from a Secret through `extraEnv` (`secretKeyRef`):
+# DBMCP_PRIVACY_KEY (stable hash tokens across replicas),
+# DBMCP_SSH_PASSWORD, DBMCP_SSH_KEY_PASSPHRASE, and DBMCP_TELEMETRY_HEADERS.
 config: {}
 #  database:
 #    backend: postgres
