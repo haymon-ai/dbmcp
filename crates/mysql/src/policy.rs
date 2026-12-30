@@ -1194,8 +1194,7 @@ mod tests {
         assert_eq!(numbers.len(), VALUE_FREE_ERRORS.len(), "duplicate error");
     }
 
-    /// Tests against the seeded database. The default nextest profile skips them, and the `db`
-    /// profile runs them. A plain `cargo test` runs them too, and they fail without the database.
+    /// Tests against the seeded database; the default nextest filter skips them.
     mod db {
         use super::*;
 

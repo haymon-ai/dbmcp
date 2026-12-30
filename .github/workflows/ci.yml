@@ -132,8 +132,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # nextest.toml: the `portable` profile leaves out the database tests and the Linux-only ones.
-      - run: cargo nextest run --workspace --profile portable
+      # nextest.toml leaves out the database tests and the Linux-only modules.
+      - run: cargo nextest run --workspace
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
@@ -154,8 +154,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # nextest.toml: the `portable` profile leaves out the database tests and the Linux-only ones.
-      - run: cargo nextest run --workspace --profile portable
+      # nextest.toml leaves out the database tests and the Linux-only modules.
+      - run: cargo nextest run --workspace
 
   helm:
     name: Helm chart
@@ -368,6 +368,6 @@ jobs:
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --profile db -E 'binary_id(dbmcp::functional) & test(/^sqlite::/)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional) & test(/^sqlite::/)'
         env:
           DB_PATH: /tmp/app.db

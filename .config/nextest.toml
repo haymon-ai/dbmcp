@@ -2,7 +2,7 @@
 # The database suites share one seeded database, so they run one at a time.
 db = { max-threads = 1 }
 
-# The database tests need a seeded database, so only the `db` profile runs them.
+# The database tests need a seeded database; their callers pass `--ignore-default-filter`.
 [profile.default]
 default-filter = 'not (binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/)))'
 
@@ -38,21 +38,11 @@ status-level = "fail"
 final-status-level = "slow"
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-# `./tests/run.sh` and the CI database jobs: only the database tests.
-[profile.db]
-default-filter = 'binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/))'
-fail-fast = false
-slow-timeout = { period = "30s", terminate-after = 4 }
-
-# The Windows and macOS CI jobs: the `ci` profile without the tests that CI runs on Linux only.
-[profile.portable]
+# CI runs these modules on Linux only.
+[[profile.ci.overrides]]
+platform = 'cfg(not(target_os = "linux"))'
 default-filter = '''
     not (binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/)))
   & not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))
   & not binary_id(dbmcp-shutdown::unix)
 '''
-fail-fast = false
-failure-output = "immediate-final"
-status-level = "fail"
-final-status-level = "slow"
-slow-timeout = { period = "30s", terminate-after = 4 }
