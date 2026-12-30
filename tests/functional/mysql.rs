@@ -1,11 +1,6 @@
 //! Functional tests for `MySQL`/`MariaDB`.
 //!
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
-//!
-//! ```bash
-//! ./tests/run.sh --filter mariadb    # MariaDB
-//! ./tests/run.sh --filter mysql      # MySQL
-//! ```
 
 use crate::{backend, catalog, common, probe, rows};
 

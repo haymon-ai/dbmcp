@@ -1,10 +1,12 @@
 //! Spawns `dbmcp` on the HTTP transport and probes its endpoints.
 //!
-//! Shared by the integration and functional binaries. Requests are raw
-//! HTTP/1.1 over a TCP stream, so no HTTP client dependency is needed.
+//! Requests are raw HTTP/1.1 over a TCP stream, so no HTTP client dependency is needed.
 
 use std::time::Duration;
 
+use rmcp::ServiceExt as _;
+use rmcp::service::{RoleClient, RunningService};
+use rmcp::transport::TokioChildProcess;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::{Child, ChildStderr, Command};
@@ -22,6 +24,7 @@ pub fn free_port() -> u16 {
 
 /// Returns a `dbmcp` command that sends no telemetry.
 pub fn dbmcp() -> Command {
+    // Read at run time: a nextest archive runs from another target directory.
     let mut command = Command::new(
         std::env::var("CARGO_BIN_EXE_dbmcp")
             .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
@@ -39,6 +42,12 @@ pub fn dbmcp_without_env() -> Command {
         }
     }
     command
+}
+
+/// Spawns `command` and completes the MCP handshake over stdio.
+pub async fn connect(command: Command) -> RunningService<RoleClient, ()> {
+    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
+    ().serve(transport).await.expect("mcp handshake")
 }
 
 /// Points `command` at a closed loopback port so the database is unreachable.
@@ -103,7 +112,6 @@ impl Stderr {
         .unwrap_or_else(|_| panic!("no {needle} on stderr within 10s"));
     }
 
-    /// Waits for stderr to close and returns all of it.
     pub async fn text(self) -> String {
         self.text.await.expect("stderr task")
     }
@@ -144,10 +152,9 @@ impl HttpServer {
         &mut self.child
     }
 
-    /// Opens a `POST /mcp` whose body never completes, once the server reads it.
+    /// Opens a `POST /mcp` whose body never completes; the returned stream keeps it open.
     ///
-    /// The server's `100 Continue` answer marks that the request reached
-    /// the MCP service; the returned stream keeps the request open.
+    /// The server's `100 Continue` answer marks that the request reached the MCP service.
     pub async fn stall(&self) -> TcpStream {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.expect("connect");
         let request = format!(

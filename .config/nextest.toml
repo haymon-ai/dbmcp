@@ -33,3 +33,8 @@ failure-output = "immediate-final"
 status-level = "fail"
 final-status-level = "slow"
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# CI runs these modules on Linux only.
+[[profile.ci.overrides]]
+platform = 'cfg(not(target_os = "linux"))'
+default-filter = 'not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))'

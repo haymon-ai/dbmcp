@@ -55,7 +55,6 @@ macro_rules! server_backend_tests {
             $crate::approval::common::new_server(source(readonly, pinned))
         }
 
-        /// Serves an unpinned `app` beside an in-memory SQLite `local`.
         fn mixed() -> dbmcp_mcp::Server {
             let app = dbmcp_types::SourceId::parse("app").expect("valid id");
             $crate::approval::common::serve_mounts(vec![
@@ -147,7 +146,6 @@ where
     run_with_client_lifecycle(server, ClientLifecycleMode::Initialize, f).await;
 }
 
-/// Like [`run_with_client`], but the client uses the given lifecycle mode.
 pub async fn run_with_client_lifecycle<F, Fut>(server: Server, lifecycle: ClientLifecycleMode, f: F)
 where
     F: FnOnce(Peer<rmcp::RoleClient>) -> Fut,

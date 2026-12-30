@@ -1,10 +1,6 @@
 //! Functional tests for `PostgreSQL`.
 //!
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
-//!
-//! ```bash
-//! ./tests/run.sh --filter postgres
-//! ```
 
 use crate::{backend, catalog, common, probe, rows};
 

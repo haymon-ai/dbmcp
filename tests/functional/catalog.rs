@@ -1,6 +1,8 @@
 //! Serves a catalog from an app inside the test and follows its changes over HTTP.
 //! The app serves until its process ends, so each test needs its own process (nextest).
 
+use crate::probe;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
@@ -91,7 +93,7 @@ impl Served {
             wake: Notify::new(),
             applied: watch::Sender::default(),
         }));
-        let port = free_port();
+        let port = probe::free_port();
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new(
             "app.yaml",
@@ -164,11 +166,6 @@ impl Served {
     }
 }
 
-fn free_port() -> u16 {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
-    listener.local_addr().expect("a local address").port()
-}
-
 /// Binds instead of connecting: MySQL blocks a host after too many dropped connections.
 fn is_free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
@@ -178,7 +175,7 @@ async fn listens(port: u16) -> bool {
     TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.is_ok()
 }
 
-fn var(name: &str) -> String {
+pub fn var(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (run via ./tests/run.sh)"))
 }
 
@@ -231,7 +228,7 @@ pub async fn assert_follows_changes() {
     };
     let mut settings = seeded("app");
     let tunnel = settings.get_mut("ssh").map(|ssh| {
-        let port = free_port();
+        let port = probe::free_port();
         ssh["local_port"] = json!(port);
         port
     });

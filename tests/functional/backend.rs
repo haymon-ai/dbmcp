@@ -1,10 +1,10 @@
 //! Spawns `dbmcp` against the job database of a networked backend.
 
+use rmcp::model::CallToolRequestParams;
 use tokio::process::Command;
 
 use crate::probe;
 
-/// Returns a `dbmcp` command for `backend` with the test user and the `app` database.
 pub fn command(backend: &str, default_user: &str) -> Command {
     let mut command = probe::dbmcp();
     command
@@ -19,9 +19,6 @@ pub fn command(backend: &str, default_user: &str) -> Command {
 
 /// Asserts the job database, filled from `DBMCP_DB_*`, serves as `app` beside a `SQLite` entry `local`.
 pub async fn assert_beside_sqlite(backend: &str, default_user: &str, line: &str) {
-    use rmcp::ServiceExt as _;
-    use rmcp::model::CallToolRequestParams;
-
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("local.db");
     std::fs::write(&file, "").expect("create database file");
@@ -34,8 +31,7 @@ pub async fn assert_beside_sqlite(backend: &str, default_user: &str, line: &str)
     .expect("write config");
     let mut command = command(backend, default_user);
     command.arg("--config-file").arg(&config);
-    let transport = rmcp::transport::TokioChildProcess::new(command).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(command).await;
 
     let instructions = client
         .peer_info()

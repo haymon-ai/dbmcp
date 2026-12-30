@@ -12,13 +12,8 @@
 //! `SSHD_CONTAINER` with `docker exec … pkill sshd`. The DB TLS tests run only when `TLS_TEST_CA` names
 //! the database's CA certificate (the `mysql` image generates one on first boot) and
 //! are skipped otherwise.
-//!
-//! ```bash
-//! ./tests/run.sh --filter mysql      # MySQL/MariaDB via sshd
-//! ./tests/run.sh --filter postgres   # PostgreSQL via sshd
-//! ```
 
-use crate::catalog;
+use crate::{catalog, probe};
 
 use std::path::Path;
 use std::process::Stdio;
@@ -45,11 +40,8 @@ fn command() -> tokio::process::Command {
         std::env::var_os("DBMCP_SSH_HOST").is_some(),
         "DBMCP_SSH_HOST must be set (run via ./tests/run.sh)"
     );
-    let mut command = tokio::process::Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
-    command.env("DBMCP_DB_NAME", "app").env("DO_NOT_TRACK", "1");
+    let mut command = probe::dbmcp();
+    command.env("DBMCP_DB_NAME", "app");
     command
 }
 
@@ -86,13 +78,8 @@ fn known_hosts_name() -> String {
     }
 }
 
-async fn connect(command: tokio::process::Command) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
-    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
-    ().serve(transport).await.expect("mcp handshake")
-}
-
 async fn client() -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
-    connect(command()).await
+    probe::connect(command()).await
 }
 
 async fn call_read_query(client: &rmcp::service::RunningService<rmcp::RoleClient, ()>, query: &str) -> CallToolResult {
@@ -161,7 +148,7 @@ async fn wrong_key_passphrase_fails_startup() {
 }
 
 async fn assert_query_succeeds(command: tokio::process::Command) {
-    let client = connect(command).await;
+    let client = probe::connect(command).await;
 
     let result = read_query(&client, "SELECT name FROM users WHERE id = 1").await;
     assert_eq!(result["rows"], json!([{ "name": "Alice Johnson" }]), "{result}");
@@ -202,7 +189,7 @@ async fn assert_query_fails(command: tokio::process::Command) -> String {
 
 /// Runs one query, asserts it fails, and returns the tool error text.
 async fn query_error_text(command: tokio::process::Command) -> String {
-    let client = connect(command).await;
+    let client = probe::connect(command).await;
 
     let text = tool_error_text(&call_read_query(&client, "SELECT 1").await);
 
@@ -309,7 +296,7 @@ async fn tool_error_names_ssh_failure() {
         .env("DBMCP_SSH_PASSWORD", "wrong")
         .env_remove("DBMCP_SSH_KEY")
         .env("DBMCP_DB_CONNECTION_TIMEOUT", "5");
-    let client = connect(command).await;
+    let client = probe::connect(command).await;
 
     let text = tool_error_text(&call_read_query(&client, "SELECT 1").await);
     let (host, port) = ssh_endpoint();

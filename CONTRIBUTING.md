@@ -96,7 +96,7 @@ cargo nextest run --workspace
 cargo test --doc --workspace       # doc tests
 ```
 
-**Integration tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. They build only with `--features dbmcp/database-tests`; `tests/run.sh` passes it and manages the full matrix:
+**Functional tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. They build only with `--features dbmcp/database-tests`; `tests/run.sh` passes it and manages the full matrix:
 
 ```bash
 # Run the newest version per backend
@@ -120,8 +120,7 @@ The script handles container lifecycle, port assignment, seeding, and cleanup au
 
 - Write tests for every new feature and bug fix.
 - Unit tests go alongside the code they test (in `#[cfg(test)]` modules).
-- Integration tests go in the `tests/` directory, organized by database backend.
-- A crate with several integration-test files builds them as one binary, `tests/integration/main.rs` with one module per file: each test binary is a separate link. The root package has a second binary, `tests/functional/main.rs`, for the tests that need a database.
+- Integration tests go in `tests/integration/`: one binary per crate, one module per file, because each test binary is a separate link. Tests that need a database go in the root package's second binary, `tests/functional/`.
 - Tests should be deterministic and not depend on external state beyond their declared setup.
 
 ### Adding or Dropping a Database Version
@@ -149,9 +148,9 @@ CI automatically runs on every push and pull request:
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
 3. `cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit tests, `crates/*/tests/integration`, `crates/app/tests` and the `sources` module of `tests/integration/` on Linux, Windows, and macOS (Windows and macOS select the database-free test binaries by name: add a new one to both jobs' lists, and a Linux-only module of `tests/integration/` to both jobs' filters); Linux also runs the `startup`, `process` and `approval` modules
+4. `cargo nextest run --workspace` — unit and integration tests on Linux, Windows, and macOS. The Windows and macOS jobs select test binaries by name: add a new one to both. `.config/nextest.toml` lists the modules that CI runs on Linux only
 5. `cargo test --doc --workspace` — doc tests
-6. Integration tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
+6. Functional tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 
 All checks must pass before a PR can be merged.
 
@@ -236,7 +235,7 @@ Migrate to individual DB_* environment variables.
 
 1. Create a new branch from `master` for your changes.
 2. Keep your PR focused on a single change. Don't mix unrelated fixes or features.
-3. Run all checks locally before pushing: [Formatting](#formatting), [Linting](#linting), [Documentation](#documentation), and [Running Tests](#running-tests), with `./tests/run.sh --all-versions` in place of the plain run (it covers the newest too). Integration tests also need `openssl` and `curl` for the telemetry collector.
+3. Run all checks locally before pushing: [Formatting](#formatting), [Linting](#linting), [Documentation](#documentation), and [Running Tests](#running-tests), with `./tests/run.sh --all-versions` in place of the plain run (it covers the newest too). Functional tests also need `openssl` and `curl` for the telemetry collector.
 4. Write or update tests for your changes.
 5. Renaming or removing a setting, env name, or tool: grep `plugins/dbmcp/` (skills and wiring) and update every hit.
 

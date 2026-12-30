@@ -1,4 +1,4 @@
-//! Spawns `dbmcp` on a `SQLite` file each test seeds itself: no database server needed.
+//! Spawns `dbmcp` on a `SQLite` file each test seeds itself.
 
 use crate::probe;
 
@@ -63,10 +63,8 @@ impl Database {
     }
 }
 
-/// Returns whether a server started from `command` exposes `write`.
 async fn exposes_write_query_with(command: tokio::process::Command) -> bool {
-    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(command).await;
     let tools = client.list_all_tools().await.expect("tools/list");
     client.cancel().await.expect("shutdown");
     tools.iter().any(|tool| tool.name == "write")
@@ -79,7 +77,6 @@ async fn exposes_write_query(value: &str) -> bool {
     exposes_write_query_with(command).await
 }
 
-/// Runs `command` to completion with stdin closed and returns its output.
 async fn run_to_exit(mut command: tokio::process::Command) -> std::process::Output {
     command
         .stdin(std::process::Stdio::null())
@@ -177,8 +174,7 @@ async fn test_later_config_file_wins_and_resolves_paths_against_itself() {
 
     let mut command = probe::dbmcp_without_env();
     command.arg("--config-file").arg(&base).arg("--config-file").arg(&local);
-    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(command).await;
     let tools = client.list_all_tools().await.expect("tools/list");
     let tables = client
         .call_tool(CallToolRequestParams::new("objects"))
@@ -635,7 +631,6 @@ fn send_signal(child: &tokio::process::Child, signal: libc::c_int) {
     assert_eq!(sent, 0, "kill({pid}, {signal}) failed");
 }
 
-/// Waits up to 10 s for `child` to exit and returns its exit status.
 #[cfg(unix)]
 async fn exits(child: &mut tokio::process::Child) -> std::process::ExitStatus {
     tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
@@ -720,7 +715,6 @@ impl StdioSession {
         }
     }
 
-    /// Calls `read` with `SELECT 1`.
     async fn call(&mut self) {
         self.request(serde_json::json!({
             "jsonrpc": "2.0",

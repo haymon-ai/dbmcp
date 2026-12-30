@@ -132,10 +132,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every database-free target that builds here.
-      - run: >-
-          cargo nextest run --workspace --lib --bins --test integration --test extension
-          -E 'not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))'
+      # Every database-free target that builds here; nextest.toml leaves out the Linux-only modules.
+      - run: cargo nextest run --workspace --lib --bins --test integration --test extension
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
@@ -156,10 +154,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every database-free target that builds here.
-      - run: >-
-          cargo nextest run --workspace --lib --bins --test integration --test extension
-          -E 'not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))'
+      # Every database-free target that builds here; nextest.toml leaves out the Linux-only modules.
+      - run: cargo nextest run --workspace --lib --bins --test integration --test extension
 
   helm:
     name: Helm chart

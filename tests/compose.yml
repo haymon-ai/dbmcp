@@ -78,8 +78,8 @@ services:
         <<: *postgres
         image: postgres:19-alpine
 
-    # SSH bastion for the functional `ssh` tests. Tests reach databases by service name,
-    # which only resolves inside the compose network, i.e. through sshd.
+    # SSH bastion for the functional `ssh` tests: database service names resolve
+    # only inside the compose network, i.e. through sshd.
     sshd:
         image: lscr.io/linuxserver/openssh-server:10.3_p1-r1-ls239
         ports:

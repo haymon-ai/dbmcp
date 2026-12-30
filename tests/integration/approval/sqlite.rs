@@ -1,7 +1,4 @@
-//! `SQLite` approval tests.
-//!
-//! Captures MCP tool schemas and server info as golden files using `insta`,
-//! and checks tool-call results end to end through a real rmcp client.
+//! `SQLite` approval tests, plus tool-call results checked through a real rmcp client.
 
 use super::common;
 

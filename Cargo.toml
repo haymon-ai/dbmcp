@@ -219,7 +219,6 @@ libc = { workspace = true }
 
 [[test]]
 name = "functional"
-path = "tests/functional/main.rs"
 required-features = ["database-tests"]
 
 # Backtraces keep file and line numbers; the smaller debug info links faster.

@@ -1,8 +1,9 @@
-//! Spawns `dbmcp` before any connection and checks what it prints.
+//! Spawns `dbmcp` and checks what it prints before any connection.
 //!
 //! Most cases start with a broken config and check the handshake answer; the
-//! rest cover `--check`, `--help` and `--version`. No database is needed: no case
-//! connects, so this module runs in the default `cargo nextest run`.
+//! rest cover `--check`, `--help` and `--version`.
+
+use crate::probe;
 
 use std::assert_matches;
 use std::path::{Path, PathBuf};
@@ -27,11 +28,7 @@ const HANDSHAKE: &str = concat!(
 
 /// Returns a `dbmcp` command with a clean environment and no telemetry.
 fn dbmcp(home: &Path) -> Command {
-    // Read at run time: a nextest archive runs from another target directory.
-    let mut command = Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
+    let mut command = probe::dbmcp();
     command
         .env_clear()
         .env("DO_NOT_TRACK", "1")
@@ -58,14 +55,12 @@ async fn spawn(mut command: Command, input: &str) -> (Child, ChildStdin) {
     (child, stdin)
 }
 
-/// Writes `input` to the child's stdin, closes it, and waits for exit.
 async fn run(command: Command, input: &str) -> Output {
     let (child, stdin) = spawn(command, input).await;
     drop(stdin);
     wait(child).await
 }
 
-/// Waits up to 20 s for `child` to exit and collects its output.
 async fn wait(child: Child) -> Output {
     tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
         .await
@@ -73,9 +68,7 @@ async fn wait(child: Child) -> Output {
         .expect("wait for dbmcp")
 }
 
-/// Writes `input` to the child's stdin and keeps it open until exit.
-///
-/// Returns the run time too.
+/// As [`run`], but keeps stdin open until exit; returns the run time too.
 async fn run_open(command: Command, input: &str) -> (Output, Duration) {
     let start = Instant::now();
     let (child, stdin) = spawn(command, input).await;
@@ -84,14 +77,12 @@ async fn run_open(command: Command, input: &str) -> (Output, Duration) {
     (output, start.elapsed())
 }
 
-/// Returns a start that fails on an invalid `DBMCP_DB_PORT`.
 fn broken_port(home: &Path) -> Command {
     let mut command = dbmcp(home);
     command.env("DBMCP_DB_BACKEND", "postgres").env("DBMCP_DB_PORT", "abc");
     command
 }
 
-/// Spawns `command` as an rmcp client transport, discarding its stderr.
 fn client_transport(command: Command) -> TokioChildProcess {
     TokioChildProcess::builder(command)
         .stderr(Stdio::null())
@@ -116,7 +107,6 @@ fn last_message(output: &Output) -> String {
         .to_owned()
 }
 
-/// Parses each stdout line as a JSON-RPC message.
 fn replies(output: &Output) -> Vec<Value> {
     String::from_utf8_lossy(&output.stdout)
         .lines()

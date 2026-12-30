@@ -1,6 +1,4 @@
 //! Spawns `dbmcp` with a `sources:` config and checks each source stays its own.
-//!
-//! SQLite files and a closed PostgreSQL port: no database needed.
 
 use crate::probe;
 
@@ -8,8 +6,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use rmcp::model::{CallToolRequestParams, CallToolResult};
-use rmcp::service::{RoleClient, RunningService, ServiceExt as _};
-use rmcp::transport::TokioChildProcess;
+use rmcp::service::{RoleClient, RunningService};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
@@ -41,8 +38,7 @@ fn database(dir: &Path, name: &str) -> String {
 }
 
 async fn connect(config: &Path) -> RunningService<RoleClient, ()> {
-    let transport = TokioChildProcess::new(command(config)).expect("spawn dbmcp");
-    ().serve(transport).await.expect("mcp handshake")
+    probe::connect(command(config)).await
 }
 
 async fn call(client: &RunningService<RoleClient, ()>, tool: &str, query: &str) -> CallToolResult {
@@ -277,8 +273,7 @@ async fn one_source_down_keeps_readiness() {
 
     probe::assert_ready(down()).await;
 
-    let transport = TokioChildProcess::new(down()).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(down()).await;
     assert_eq!(
         rows(&client, "local_read", "SELECT 1 AS one").await,
         [json!({ "one": 1 })]
@@ -320,8 +315,7 @@ async fn pghostaddr_does_not_redirect_a_postgres_source() {
     let dir = tempfile::tempdir().expect("tempdir");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("local address").port();
-    let transport = TokioChildProcess::new(redirected(dir.path(), "127.0.0.1", port)).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(redirected(dir.path(), "127.0.0.1", port)).await;
 
     tokio::select! {
         accepted = listener.accept() => drop(accepted.expect("a connection")),
@@ -344,8 +338,7 @@ async fn pghostaddr_does_not_bypass_the_ssh_tunnel() {
         .env("DBMCP_SSH_USER", "ops")
         .env("DBMCP_SSH_PASSWORD", "secret")
         .env("DBMCP_SSH_STRICT_HOST_KEY_CHECKING", "no");
-    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(command).await;
 
     // The tunnel opens its SSH session on the first database connection.
     tokio::select! {
@@ -379,8 +372,7 @@ async fn pgpassword_is_not_sent_for_an_unset_password() {
     command
         .env("PGPASSWORD", "for-another-server")
         .env("PGSSLMODE", "disable");
-    let transport = TokioChildProcess::new(command).expect("spawn dbmcp");
-    let client = ().serve(transport).await.expect("mcp handshake");
+    let client = probe::connect(command).await;
 
     let password = async {
         let (mut stream, _) = listener.accept().await.expect("a connection");
