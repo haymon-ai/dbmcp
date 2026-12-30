@@ -34,10 +34,10 @@ runs:
         } >> "$GITHUB_ENV"
     - name: Functional tests
       shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE -E "binary_id(dbmcp::functional) & test(/^$DB_FAMILY::/)"
+      run: cargo-nextest nextest run $NEXTEST_REUSE --profile db -E "binary_id(dbmcp::functional) & test(/^$DB_FAMILY::/)"
     - name: Policy and late opening tests
       shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE -E "(package(dbmcp-$DB_FAMILY) | package(dbmcp-app)) & kind(lib)" --run-ignored only
+      run: cargo-nextest nextest run $NEXTEST_REUSE --profile db -E "(package(dbmcp-$DB_FAMILY) | package(dbmcp-app)) & kind(lib)"
     - name: SSH tunnel tests
       shell: bash
       env:
@@ -58,5 +58,5 @@ runs:
         fi
         # sshd reaches the database by its service name.
         DBMCP_DB_BACKEND="$DB_FAMILY" DBMCP_DB_HOST="$BACKEND" DBMCP_DB_PORT="$DBMCP_DB_PORT" \
-          cargo-nextest nextest run $NEXTEST_REUSE --run-ignored all \
+          cargo-nextest nextest run $NEXTEST_REUSE --profile db \
           -E '(binary_id(dbmcp::functional) & test(/^ssh::/)) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))'

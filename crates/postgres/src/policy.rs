@@ -993,7 +993,7 @@ mod tests {
         );
     }
 
-    /// Tests against the seeded database; `#[ignore]`d outside `./tests/run.sh` and CI.
+    /// Tests against the seeded database; only the nextest `db` profile runs them.
     mod db {
         use sqlx::SqlStr;
         use std::assert_matches;
@@ -1027,7 +1027,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn resolve_reads_inheritance_and_partition_trees() {
             let mut conn = seeded().await;
             assert_eq!(
@@ -1070,7 +1069,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn resolve_reads_column_facts_over_every_landing_member() {
             let mut conn = seeded().await;
             let mut tx = sqlx::Connection::begin(&mut conn).await.expect("begin");
@@ -1112,7 +1110,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn resolve_reads_composite_types_through_domains_and_arrays() {
             let mut conn = seeded().await;
             let mut tx = sqlx::Connection::begin(&mut conn).await.expect("begin");
@@ -1171,7 +1168,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn resolve_reads_triggers_rules_and_the_cascades_below_every_landing_member() {
             let mut conn = seeded().await;
             let mut tx = sqlx::Connection::begin(&mut conn).await.expect("begin");
@@ -1275,7 +1271,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn ruled_relations_joining_a_tree_after_planning_are_caught() {
             let mut conn = seeded().await;
             let mut other = seeded().await;
@@ -1341,7 +1336,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded PostgreSQL container: ./tests/run.sh --filter postgres"]
         async fn origins_translate_oids_and_attribute_numbers() {
             let mut conn = seeded().await;
             let sql = "SELECT name, email, 1 FROM users";

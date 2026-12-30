@@ -45,9 +45,9 @@ JOBS="${TESTS_JOBS:-3}"
 # Suites per entry (`test_suites_for`); all but policy are modules of the functional binary:
 #   $type      → mysql, postgres, or sqlite
 #   ssh        → through the sshd service, once per mysql/postgres backend
-#   policy     → policy_$type for mysql/postgres: the backend crate's ignored
+#   policy     → policy_$type for mysql/postgres: the backend crate's `tests::db`
 #                lib tests, which call private policy functions on the database
-#                (ssh and policy also run dbmcp-app's ignored late-opening test)
+#                (ssh and policy also run dbmcp-app's late-opening test)
 #   telemetry  → against the HTTPS collector
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
@@ -274,7 +274,7 @@ run_telemetry() {
         env -u ALL_PROXY -u all_proxy -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
         TELEMETRY_ENDPOINT="$TELEMETRY_ENDPOINT" TELEMETRY_CA="$TELEMETRY_TLS/ca.pem" \
         TELEMETRY_COLLECTOR="$(docker compose -f "$COMPOSE_FILE" ps -q "$service")" \
-        cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^telemetry::/)" 2>&1
+        cargo nextest run --workspace --profile db --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^telemetry::/)" 2>&1
     ) || test_exit=$?
     echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
     local test_count
@@ -349,7 +349,7 @@ run_entry() {
         for suite in $test_suites; do
             test_output=$(
                 DB_PATH="$db_path" \
-                cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
+                cargo nextest run --workspace --profile db --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
             local count
@@ -406,19 +406,19 @@ run_entry() {
                     SSHD_CONTAINER="$(docker compose -f "$COMPOSE_FILE" ps -q sshd)" \
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
-                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast --run-ignored all \
+                    cargo nextest run --workspace --profile db --no-fail-fast \
                         -E "(binary_id(dbmcp::functional) & test(/^ssh::/)) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$suite" = "policy_${db_type}" ]; then
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" --run-ignored only 2>&1
+                    cargo nextest run --workspace --profile db --no-fail-fast -E "(package(dbmcp-${db_type}) | package(dbmcp-app)) & kind(lib)" 2>&1
                 ) || test_exit=$?
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
+                    cargo nextest run --workspace --profile db --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
                 ) || test_exit=$?
             fi
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
@@ -588,7 +588,7 @@ VERSIONS="newest"
 echo "Database Functional Test Suite (versions: ${VERSIONS}, jobs: ${JOBS})"
 echo "=============================================="
 echo "Building project..."
-cargo nextest run --workspace --features dbmcp/database-tests --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
+cargo nextest run --workspace --no-run 2>/dev/null || { echo "ERROR: Failed to build test binaries"; exit 2; }
 
 SELECTED=()
 for entry in "${MATRIX[@]}"; do

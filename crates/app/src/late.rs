@@ -356,7 +356,6 @@ pub(crate) mod tests {
 
         /// Against the seeded database, through sshd when `DBMCP_SSH_HOST` is set.
         #[tokio::test]
-        #[ignore = "needs a seeded container: ./tests/run.sh --filter postgres (or mysql, mariadb)"]
         async fn a_real_database_opens_at_the_first_calls_and_only_once() {
             let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set"));
             let port_of = |name: &str| var(name).parse::<u16>().expect("a port");

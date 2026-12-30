@@ -43,7 +43,7 @@ CI runs `cargo fmt --check` and will reject unformatted code.
 All code must pass Clippy with warnings treated as errors:
 
 ```bash
-cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings
+cargo clippy --workspace --tests -- -D warnings
 ```
 
 ### Error Handling
@@ -96,7 +96,7 @@ cargo nextest run --workspace
 cargo test --doc --workspace       # doc tests
 ```
 
-**Functional tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. They build only with `--features dbmcp/database-tests`; `tests/run.sh` passes it and manages the full matrix:
+**Functional tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. A plain `cargo nextest run` builds them, but its default filter skips them; `tests/run.sh` selects them with `--profile db` and manages the full matrix:
 
 ```bash
 # Run the newest version per backend
@@ -147,8 +147,8 @@ CI automatically runs on every push and pull request:
 
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
-3. `cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit and integration tests on Linux, Windows, and macOS. The Windows and macOS jobs select test binaries by name: add a new one to both. `.config/nextest.toml` lists the modules that CI runs on Linux only
+3. `cargo clippy --workspace --tests -- -D warnings` — linting
+4. `cargo nextest run --workspace` — unit and integration tests on Linux, Windows, and macOS. The Windows and macOS jobs use the `portable` profile of `.config/nextest.toml`, which lists the tests that CI runs on Linux only
 5. `cargo test --doc --workspace` — doc tests
 6. Functional tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 
