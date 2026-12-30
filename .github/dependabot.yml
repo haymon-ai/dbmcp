@@ -1,9 +1,14 @@
 version: 2
+# Every entry waits 7 days after a release (cooldown): most malicious
+# releases are found and pulled within that window. Security updates skip
+# the cooldown.
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       all-cargo-deps:
         patterns:
@@ -16,7 +21,9 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       all-actions-deps:
         patterns:
@@ -25,7 +32,9 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       all-docker-deps:
         patterns:
