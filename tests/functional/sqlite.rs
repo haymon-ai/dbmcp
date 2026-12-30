@@ -272,7 +272,7 @@ search_tests!(
 fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        name: Some(dbmcp_testing::env::var("DB_PATH")),
         readonly,
         ..database::Config::default()
     }
@@ -1402,7 +1402,7 @@ async fn column_rules_replace_and_drop_views() {
     // which compares two live listings; temp views are refused under rules.
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("copy.db");
-    std::fs::copy(std::env::var("DB_PATH").expect("DB_PATH must be set"), &copy).expect("copy fixture database");
+    std::fs::copy(dbmcp_testing::env::var("DB_PATH"), &copy).expect("copy fixture database");
     let source = new_source(
         &database::Config {
             name: Some(copy.display().to_string()),

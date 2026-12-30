@@ -893,13 +893,9 @@ mod tests {
         let _ = stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\"}\n");
         drop(stdin);
         let output = child.wait_with_output().expect("child ends");
+        dbmcp_testing::process::assert_one_passed(&output);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // A filter that matches no test also exits successfully.
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{case}: child failed: {stdout}{stderr}"
-        );
         assert_eq!(stderr.matches(line).count(), 1, "{case}: {stderr}");
         assert_eq!(stdout.matches("jsonrpc").count(), answers, "{case}: {stdout}");
         stdout

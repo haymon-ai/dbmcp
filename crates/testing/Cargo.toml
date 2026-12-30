@@ -9,7 +9,6 @@ homepage.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Only crates that never dev-depend on dbmcp-testing (see tests/integration/main.rs).
 [dependencies]
 tokio = { workspace = true, features = ["process"] }
 tracing = { workspace = true }

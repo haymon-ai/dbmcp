@@ -4,11 +4,9 @@ use std::process::Output;
 
 /// A `dbmcp` command that sends no telemetry.
 ///
-/// Only the integration tests of the `dbmcp` package can call it.
-///
 /// # Panics
 ///
-/// When `CARGO_BIN_EXE_dbmcp` is not set.
+/// Outside the `dbmcp` package's integration tests.
 #[must_use]
 pub fn dbmcp() -> tokio::process::Command {
     // Read at run time: a nextest archive runs from another target directory.
@@ -20,9 +18,7 @@ pub fn dbmcp() -> tokio::process::Command {
     command
 }
 
-/// A command that runs only the test `test` of this test binary, in a child.
-///
-/// `test` is the full path, such as `lifecycle::tests::serves`.
+/// A command that runs only the test at full path `test` of this binary, in a child.
 ///
 /// # Panics
 ///

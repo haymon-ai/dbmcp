@@ -1,8 +1,7 @@
 //! Test helpers shared by the dbmcp crates.
 //!
-//! Only dev-dependencies use this crate. A crate that this crate depends on
-//! must never dev-depend on it: its unit tests would link two copies of
-//! itself. `tests/integration/main.rs` checks this rule.
+//! No crate this one depends on may dev-depend on it: its unit tests would link
+//! two copies of itself (guard: `tests/integration/main.rs`).
 
 pub mod data;
 pub mod env;

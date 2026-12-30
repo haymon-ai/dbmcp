@@ -26,11 +26,9 @@ impl Capture {
         tracing::subscriber::set_default(self.subscriber())
     }
 
-    /// Everything written so far.
-    ///
     /// # Panics
     ///
-    /// When a writer panicked while it held the lock.
+    /// When the lock is poisoned.
     #[must_use]
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("capture lock")).into_owned()
