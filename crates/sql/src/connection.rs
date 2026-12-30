@@ -76,6 +76,14 @@ where
     /// Returns the configured query timeout in seconds (`0` = disabled).
     fn query_timeout(&self) -> u64;
 
+    /// Returns how long the client backstop waits beyond the query timeout.
+    ///
+    /// Also caps the kill of a timed-out or cancelled statement. Defaults to
+    /// [`GRACE`](crate::GRACE).
+    fn grace(&self) -> std::time::Duration {
+        crate::GRACE
+    }
+
     /// Returns whether this connection runs in read-only mode.
     ///
     /// In read-only mode [`execute_json`](Connection::execute_json) refuses to run.

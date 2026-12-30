@@ -37,7 +37,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-dbmcp-sql = { workspace = true, features = ["testing"] }
 dbmcp-testing = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

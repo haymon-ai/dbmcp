@@ -15,18 +15,11 @@ use tracing::{debug, warn};
 use crate::connection::IntoSafeQuery;
 use crate::{Connection, SqlError};
 
-/// Extra time the client backstop waits beyond the backend statement timeout.
+/// Default extra time the client backstop waits beyond the backend statement timeout.
 ///
-/// Also caps the kill of a timed-out or cancelled statement.
-pub(crate) const GRACE: Duration = Duration::from_secs(5);
-
-fn grace() -> Duration {
-    #[cfg(feature = "testing")]
-    if let Some(grace) = crate::testing::grace() {
-        return grace;
-    }
-    GRACE
-}
+/// Also caps the kill of a timed-out or cancelled statement. A connection
+/// gives its own through [`Connection::grace`].
+pub const GRACE: Duration = Duration::from_secs(5);
 
 const WRONG_NAME: &str = "database.host must be a name in the certificate; \
                           database.ssl_verify_identity: false turns off only this check";
@@ -45,10 +38,10 @@ const UNKNOWN_COLUMN_TYPE: &str = "unknown column type ";
 /// `timeout_secs`, counted from the call's start, before `op` runs `query`'s
 /// SQL text and arguments on it. A failed `set_timeout` is logged and the
 /// query runs on the client timeout alone. The backstop waits
-/// `timeout_secs` + [`GRACE`] (no [`GRACE`] after a failed `set_timeout`);
-/// on expiry it drops
+/// `timeout_secs` + `connection`'s [`grace`](Connection::grace) (no grace
+/// after a failed `set_timeout`); on expiry it drops
 /// the query future, spawns a kill of the session (if it has an id) from a
-/// one-off connection capped at [`GRACE`], and returns
+/// one-off connection capped at the grace, and returns
 /// [`SqlError::QueryTimeout`]; dropping the returned future while `op` runs
 /// kills the session the same way.
 /// With `close`, the connection is closed afterwards instead of returned to the pool.
@@ -103,10 +96,11 @@ where
         e => SqlError::Query(e.to_string()),
     };
 
+    let grace = connection.grace();
     let limit = Duration::from_secs(timeout_secs);
     // `None` for a `0` timeout or one too large for an `Instant`: no timer, no server timeout.
     let deadline = start
-        .checked_add(limit.saturating_add(grace()))
+        .checked_add(limit.saturating_add(grace))
         .filter(|_| timeout_secs > 0);
 
     let mut conn = within(deadline, pool.acquire())
@@ -172,7 +166,7 @@ where
                 let _ = sqlx::Connection::close(killer).await;
                 result
             };
-            match tokio::time::timeout(grace(), kill).await {
+            match tokio::time::timeout(grace, kill).await {
                 Ok(Ok(())) => debug!(session_id = id, "killed abandoned statement"),
                 Ok(Err(error)) => warn!(%error, session_id = id, "failed to kill abandoned statement"),
                 Err(_) => warn!(session_id = id, "kill of abandoned statement did not finish in time"),

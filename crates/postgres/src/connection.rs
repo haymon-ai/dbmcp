@@ -36,6 +36,7 @@ const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
     config: database::Config,
+    pub(crate) grace: Duration,
     pools: Cache<String, PgPool>,
     check: Arc<Check>,
 }
@@ -61,6 +62,7 @@ impl PostgresConnection {
 
         Self {
             config: config.clone(),
+            grace: dbmcp_sql::GRACE,
             pools,
             check,
         }
@@ -105,6 +107,10 @@ impl Connection for PostgresConnection {
 
     fn query_timeout(&self) -> u64 {
         self.config.query_timeout
+    }
+
+    fn grace(&self) -> Duration {
+        self.grace
     }
 
     fn readonly(&self) -> bool {
