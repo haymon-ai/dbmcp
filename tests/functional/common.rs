@@ -8,11 +8,10 @@ use dbmcp_source::types::{
     Detail, ExplainRequest, ExplainResponse, ListObjectsResponse, ReadRequest, ReadResponse, WriteResponse,
 };
 use dbmcp_source::{Mode, Timeout};
+use dbmcp_testing::PRIVACY_KEY;
 use dbmcp_types::{database, privacy};
 use indexmap::IndexMap;
 use serde_json::Value;
-
-pub const PRIVACY_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 /// Object kinds across every backend.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +142,7 @@ pub fn source_with_operator<B: Fixture>(operator: privacy::Operator) -> B {
         &B::config(false, true),
         built_privacy(Some(&privacy::Config {
             operator,
-            key: (operator == privacy::Operator::Hash).then(|| PRIVACY_TEST_KEY.into()),
+            key: (operator == privacy::Operator::Hash).then(|| PRIVACY_KEY.into()),
             ..privacy::Config::default()
         })),
     )
@@ -165,7 +164,7 @@ pub fn ruled_with<B: Fixture>(database: &database::Config, rules: Vec<privacy::C
     new_source(
         database,
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(rules),
             ..privacy::Config::default()
         })),

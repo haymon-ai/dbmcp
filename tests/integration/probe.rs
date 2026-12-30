@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use dbmcp_testing::net::free_port;
+use dbmcp_testing::process::dbmcp;
 use rmcp::ServiceExt as _;
 use rmcp::service::{RoleClient, RunningService};
 use rmcp::transport::TokioChildProcess;
@@ -13,25 +15,6 @@ use tokio::process::{Child, ChildStderr, Command};
 
 /// Bearer token every spawned server requires on `/mcp`.
 const AUTH_TOKEN: &str = "probe-test-token";
-
-/// Returns a loopback port that nothing listens on right now.
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("reserve free port")
-        .port()
-}
-
-/// Returns a `dbmcp` command that sends no telemetry.
-pub fn dbmcp() -> Command {
-    // Read at run time: a nextest archive runs from another target directory.
-    let mut command = Command::new(
-        std::env::var("CARGO_BIN_EXE_dbmcp")
-            .expect("cargo test (1.94+) and nextest set CARGO_BIN_EXE_dbmcp at run time"),
-    );
-    command.env("DO_NOT_TRACK", "1");
-    command
-}
 
 /// Returns a `dbmcp` command without inherited `DBMCP_*`, which would beat the settings under test.
 pub fn dbmcp_without_env() -> Command {

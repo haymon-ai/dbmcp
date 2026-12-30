@@ -6,7 +6,7 @@ use tokio::process::Command;
 use crate::probe;
 
 pub fn command(backend: &str, default_user: &str) -> Command {
-    let mut command = probe::dbmcp();
+    let mut command = dbmcp_testing::process::dbmcp();
     command
         .env("DBMCP_DB_BACKEND", backend)
         .env(

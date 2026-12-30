@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
@@ -25,6 +25,7 @@ use dbmcp_app::{
     Listed, LoadOptions, Readiness, Reconfigure, Refusal, ReloadOutcome, SecretString, Setup, Snapshot, Source,
     Statement, Storage, Transport, Verdict, parse_yaml, probe_source,
 };
+use dbmcp_testing::net::free_port;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -497,10 +498,7 @@ impl Server {
 
     /// Starts the build on a free port; `None` if it stops before it answers.
     fn listen(dir: &Path) -> Option<Self> {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("reserve a free port")
-            .port();
+        let port = free_port();
         let config = dir.join("downstream.yaml");
         let yaml = format!(
             "transport: http\n\

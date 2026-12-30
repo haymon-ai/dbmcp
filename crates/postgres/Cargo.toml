@@ -33,8 +33,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 dbmcp-backend = { workspace = true, features = ["testing"] }
 dbmcp-miniglob = { workspace = true }
+dbmcp-testing = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
-tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

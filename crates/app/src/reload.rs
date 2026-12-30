@@ -603,7 +603,6 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -611,6 +610,8 @@ pub(crate) mod tests {
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
     use dbmcp_telemetry::ReloadError;
+    use dbmcp_testing::log::Capture;
+    use dbmcp_testing::net::{free_port, is_free};
     use dbmcp_types::{Config, LogLevel};
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
@@ -1193,7 +1194,7 @@ pub(crate) mod tests {
         yaml.replacen("':memory:'", &format!("'{path}'"), 1)
     }
 
-    async fn logs(log: &Log, text: &str) {
+    async fn logs(log: &Capture, text: &str) {
         let logged = async {
             while !log.text().contains(text) {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -1205,7 +1206,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_source_whose_database_does_not_answer_applies_and_is_logged_once() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("sales.db");
@@ -1230,7 +1231,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_edit_that_breaks_one_entry_stops_only_that_source() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let mut fixture = Fixture::start(&sqlite(&["sales", "hr"])).await;
         let (_, running) = fixture.metrics.source("sales").expect("metered");
@@ -1312,7 +1313,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_reload_the_loader_refuses_logs_what_the_loader_warned_about() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
 
@@ -1437,13 +1438,6 @@ pub(crate) mod tests {
         format!("sources:\n{sales}{rest}")
     }
 
-    pub(crate) fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("free port")
-            .port()
-    }
-
     fn tunnel_of(fixture: &Fixture, id: &str) -> crate::late::SharedTunnel {
         fixture.reloader.sources().tunnel(id).expect("it has a tunnel")
     }
@@ -1468,7 +1462,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_new_tunnel_takes_the_fixed_port_once_the_replaced_one_closed() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let port = free_port();
         let mut fixture = Fixture::start(&tunnelled(port, "ops", &["crm"])).await;
@@ -1485,7 +1479,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_edit_whose_tunnel_cannot_be_set_up_applies_and_a_later_call_tries_again() {
-        let log = Log::default();
+        let log = Capture::default();
         let _logging = log.install();
         let port = free_port();
         let held = std::net::TcpListener::bind(("127.0.0.1", port)).expect("another program holds it");
@@ -1530,7 +1524,7 @@ pub(crate) mod tests {
 
         // The aborted accept loop lets go of its listener when next polled.
         for _ in 0..100 {
-            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            if is_free(port) {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -2200,51 +2194,17 @@ pub(crate) mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
-    pub(crate) struct Log(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().expect("log lock").extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Log {
-        fn watch(reloader: Reloader) -> (Self, CancellationToken) {
-            let (log, stop) = (Self::default(), CancellationToken::new());
-            let watching = crate::lifecycle::watch(reloader, stop.clone());
-            tokio::spawn(watching.with_subscriber(log.subscriber()));
-            (log, stop)
-        }
-
-        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
-            tracing::subscriber::set_default(self.subscriber())
-        }
-
-        fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync + use<> {
-            let writer = self.clone();
-            tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .with_ansi(false)
-                .without_time()
-                .with_max_level(tracing::Level::DEBUG)
-                .finish()
-        }
-
-        pub(crate) fn text(&self) -> String {
-            String::from_utf8_lossy(&self.0.lock().expect("log lock")).into_owned()
-        }
+    fn watch_logged(reloader: Reloader) -> (Capture, CancellationToken) {
+        let (log, stop) = (Capture::default(), CancellationToken::new());
+        let watching = crate::lifecycle::watch(reloader, stop.clone());
+        tokio::spawn(watching.with_subscriber(log.subscriber()));
+        (log, stop)
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_restart_only_refusal_logs_the_settings_pending_a_restart() {
         let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (log, stop) = Log::watch(reloader);
+        let (log, stop) = watch_logged(reloader);
 
         let edited = format!("transport: http\nlog_level: debug\n{}", sqlite(&["sales"]));
         std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
@@ -2263,7 +2223,7 @@ pub(crate) mod tests {
     async fn a_reload_logs_each_step_change() {
         let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
         let reloads = reloader.start.reloads.subscribe();
-        let (log, stop) = Log::watch(reloader);
+        let (log, stop) = watch_logged(reloader);
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         ticks_until(3, || reloads.borrow().is_some()).await;
@@ -2287,7 +2247,7 @@ pub(crate) mod tests {
     async fn an_applied_reload_reports_and_logs_the_sections_pending_a_restart() {
         let Fixture { dir, reloader, .. } = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;
         let reloads = reloader.start.reloads.subscribe();
-        let (log, stop) = Log::watch(reloader);
+        let (log, stop) = watch_logged(reloader);
 
         let edited = greeting(2, &["sales"]);
         std::fs::write(dir.path().join("dbmcp.yaml"), edited).expect("edit config");
@@ -2316,7 +2276,7 @@ pub(crate) mod tests {
         } = Fixture::start(&sqlite(&["sales"])).await;
         let stored = watch::Sender::new(Some(Vec::new()));
         store(&mut reloader, Flaky(stored.subscribe()));
-        let (log, stop) = Log::watch(reloader);
+        let (log, stop) = watch_logged(reloader);
 
         stored.send_replace(None);
         tokio::time::sleep(INTERVAL / 2).await;
@@ -2332,7 +2292,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_applied_reload_logs_its_outcome() {
         let Fixture { dir, reloader, .. } = Fixture::start(&sqlite(&["sales"])).await;
-        let (log, stop) = Log::watch(reloader);
+        let (log, stop) = watch_logged(reloader);
 
         std::fs::write(dir.path().join("dbmcp.yaml"), sqlite(&["sales", "crm"])).expect("edit config");
         for _ in 0..3 {

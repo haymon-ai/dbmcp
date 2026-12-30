@@ -41,8 +41,9 @@ Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each cra
 - **`policy`** — `privacy.rules` planner and the sources' only route to `dbmcp-sql-lineage` and `dbmcp-privacy`. No `dbmcp-sql` dependency.
 - **`mysql`**, **`postgres`**, **`sqlite`** — sources: pools, tools, queries, and `policy.rs` enforcing `privacy.rules`. Layout rules: [Code Style](#code-style).
 - **`backend`** — what the SQL backends share: `ToolError` and its wire form; `testing` feature: shared source test checks. No `dbmcp-sql` dependency.
+- **`testing`** — domain-free test helpers (ports, log capture, `./tests/run.sh` env, child processes, fixture files, privacy key); `publish = false`, dev-dependency only. No crate it depends on may dev-depend on it (guard: `tests/integration/main.rs`).
 - **`sql-lineage`** — catalog-aware column lineage. Value-exposing built-ins are deliberately absent from the tables in `functions/`.
-- **`telemetry`** — opt-in OTLP usage metrics. Deps on this workspace limited to `dbmcp-types` and `ureq-eyeballs`. Never sets `opentelemetry::global`; tests never `set_var` (env-dependent ones re-run the test binary as a child).
+- **`telemetry`** — opt-in OTLP usage metrics. Deps on this workspace limited to `dbmcp-types` and `ureq-eyeballs` (dev: `dbmcp-testing`). Never sets `opentelemetry::global`; tests never `set_var` (env-dependent ones re-run the test binary as a child).
 - **`ssh`** — embedded SSH client tunnelling database connections through a bastion.
 - **`sqlx-json`** — row-to-JSON per backend row type.
 - **`ureq-eyeballs`** — Happy Eyeballs TCP step for ureq; built on `ureq::unversioned`, hence the workspace `ureq` `~` pin.

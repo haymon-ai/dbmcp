@@ -1,0 +1,21 @@
+[package]
+name = "dbmcp-testing"
+description = "Test helpers shared by the dbmcp crates; only dev-dependencies use it"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["process"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+toml = { workspace = true }
+
+[lints]
+workspace = true

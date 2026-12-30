@@ -876,10 +876,10 @@ mod tests {
     /// to stdout, which it returns.
     fn answered_once(test: &str, case: &str, line: &str, answers: usize) -> String {
         use std::io::Write as _;
-        use std::process::{Command, Stdio};
+        use std::process::Stdio;
 
-        let mut child = Command::new(std::env::current_exe().expect("test binary path"))
-            .args(["--exact", &format!("lifecycle::tests::{test}"), "--nocapture"])
+        let mut child = dbmcp_testing::process::rerun(&format!("lifecycle::tests::{test}"))
+            .arg("--nocapture")
             .env(ANSWER_CHILD, case)
             // Only the load's environment may select the transport.
             .env_remove("DBMCP_TRANSPORT")
@@ -893,13 +893,9 @@ mod tests {
         let _ = stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"initialize\"}\n");
         drop(stdin);
         let output = child.wait_with_output().expect("child ends");
+        dbmcp_testing::process::assert_one_passed(&output);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // A filter that matches no test also exits successfully.
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{case}: child failed: {stdout}{stderr}"
-        );
         assert_eq!(stderr.matches(line).count(), 1, "{case}: {stderr}");
         assert_eq!(stdout.matches("jsonrpc").count(), answers, "{case}: {stdout}");
         stdout
@@ -1092,7 +1088,7 @@ mod tests {
         use crate::follower::tests::Fake;
 
         let fake = Fake::new(Vec::new());
-        let port = crate::reload::tests::free_port();
+        let port = dbmcp_testing::net::free_port();
         let mut options = dbmcp_config::LoadOptions::default();
         let yaml = format!("transport: http\nhttp:\n  port: {port}\n");
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];

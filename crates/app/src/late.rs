@@ -198,6 +198,8 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use dbmcp_mcp::Server;
+    use dbmcp_testing::net::{free_port, is_free};
+    use dbmcp_testing::{data, env};
     use dbmcp_types::{privacy, ssh};
     use futures_util::FutureExt as _;
     use rmcp::model::Implementation;
@@ -207,7 +209,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::metrics::Metrics;
     use crate::probe::tests::bastion;
-    use crate::reload::tests::free_port;
     use crate::sources::tests::{call, configured, http_config, sqlite, sqlite_memory, tools};
 
     fn process() -> Arc<Process> {
@@ -230,12 +231,8 @@ pub(crate) mod tests {
         call(router, "tools/call", &params.to_string()).await
     }
 
-    pub(crate) fn free(port: u16) -> bool {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
-    }
-
     pub(crate) fn fixture_key() -> PathBuf {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../ssh/testdata/openssh_ed25519").into()
+        data::path("ssh/openssh_ed25519")
     }
 
     /// In-memory, so it ignores its tunnel.
@@ -280,7 +277,7 @@ pub(crate) mod tests {
         assert!(text.contains("could not be opened"), "{text}");
         assert!(!text.contains("key"), "{text}");
         assert_eq!(answered["structuredContent"]["rows"][0]["one"], 1, "{answered}");
-        assert!(!free(port), "the tunnel listens");
+        assert!(!is_free(port), "the tunnel listens");
     }
 
     #[tokio::test]
@@ -297,7 +294,7 @@ pub(crate) mod tests {
 
         drop(late);
         tokio::time::timeout(Duration::from_secs(5), async {
-            while !free(port) {
+            while !is_free(port) {
                 tokio::task::yield_now().await;
             }
         })
@@ -313,7 +310,7 @@ pub(crate) mod tests {
         late.shutdown().await;
 
         assert!(late.open().await.is_err());
-        assert!(free(port), "no tunnel started");
+        assert!(is_free(port), "no tunnel started");
     }
 
     #[tokio::test]
@@ -357,18 +354,17 @@ pub(crate) mod tests {
         /// Against the seeded database, through sshd when `DBMCP_SSH_HOST` is set.
         #[tokio::test]
         async fn a_real_database_opens_at_the_first_calls_and_only_once() {
-            let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set"));
-            let port_of = |name: &str| var(name).parse::<u16>().expect("a port");
-            let backend = match var("DBMCP_DB_BACKEND").as_str() {
+            let backend = match env::var("DBMCP_DB_BACKEND").as_str() {
                 "postgres" => database::Backend::Postgres,
                 "mysql" => database::Backend::Mysql,
                 "mariadb" => database::Backend::Mariadb,
                 other => panic!("no seeded {other}"),
             };
+            let (host, port) = env::seeded();
             let database = database::Config {
                 backend,
-                host: var("DBMCP_DB_HOST"),
-                port: port_of("DBMCP_DB_PORT"),
+                host,
+                port,
                 user: backend.default_user().to_owned(),
                 name: Some("app".to_owned()),
                 ..database::Config::default()
@@ -376,9 +372,9 @@ pub(crate) mod tests {
             let local_port = free_port();
             let ssh = std::env::var("DBMCP_SSH_HOST").ok().map(|host| ssh::Config {
                 host,
-                port: port_of("DBMCP_SSH_PORT"),
-                user: var("DBMCP_SSH_USER"),
-                password: Some(var("DBMCP_SSH_PASSWORD").into()),
+                port: env::port("DBMCP_SSH_PORT"),
+                user: env::var("DBMCP_SSH_USER"),
+                password: Some(env::var("DBMCP_SSH_PASSWORD").into()),
                 strict_host_key_checking: ssh::StrictHostKeyChecking::No,
                 ..bastion(None, Some(local_port))
             });
@@ -396,7 +392,7 @@ pub(crate) mod tests {
 
             let listed = tools(&server).await;
             assert_eq!(listed.len(), 3, "{listed:?}");
-            assert!(free(local_port), "a listing starts no tunnel");
+            assert!(is_free(local_port), "a listing starts no tunnel");
             assert!(!check.settled(), "a listing connects to nothing");
 
             // A second open would fail on the tunnel's fixed port.
@@ -405,7 +401,7 @@ pub(crate) mod tests {
             for answer in [answers.0, answers.1] {
                 assert_eq!(answer["structuredContent"]["rows"][0]["id"], 1, "{answer}");
             }
-            assert_eq!(free(local_port), !tunnels);
+            assert_eq!(is_free(local_port), !tunnels);
             assert!(check.settled(), "it connected");
             server.shutdown().await;
         }

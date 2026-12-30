@@ -6,10 +6,10 @@
 use crate::{common, rows};
 
 use common::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,
-    detail_pages, details, explain_ok, glob_key, is_email_token, keys, masked_rows, names, read_ok, rows,
-    ruled_insert_id, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
-    try_explain, try_read, try_write, write_ok,
+    Backend, Fixture, Kind, Listing, Lists, NOTHING, built_privacy, count_id, count_parent, detail_pages, details,
+    explain_ok, glob_key, is_email_token, keys, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read,
+    ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token, try_explain, try_read, try_write,
+    write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
@@ -20,6 +20,7 @@ use dbmcp_source::types::{
 use dbmcp_sql::SqlError;
 use dbmcp_sqlite::types::{ExplainRequest, ObjectKind, ObjectsRequest};
 use dbmcp_sqlite::{SqliteSource, ToolError};
+use dbmcp_testing::PRIVACY_KEY;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
 use std::sync::Arc;
@@ -271,7 +272,7 @@ search_tests!(
 fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
         backend: database::Backend::Sqlite,
-        name: Some(std::env::var("DB_PATH").expect("DB_PATH must be set")),
+        name: Some(dbmcp_testing::env::var("DB_PATH")),
         readonly,
         ..database::Config::default()
     }
@@ -1213,7 +1214,7 @@ async fn column_rules_wildcard_keys_match_reported_columns_and_refuse_writes() {
     let source = new_source(
         &base_db_config(false),
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
@@ -1401,14 +1402,14 @@ async fn column_rules_replace_and_drop_views() {
     // which compares two live listings; temp views are refused under rules.
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("copy.db");
-    std::fs::copy(std::env::var("DB_PATH").expect("DB_PATH must be set"), &copy).expect("copy fixture database");
+    std::fs::copy(dbmcp_testing::env::var("DB_PATH"), &copy).expect("copy fixture database");
     let source = new_source(
         &database::Config {
             name: Some(copy.display().to_string()),
             ..base_db_config(false)
         },
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(vec![column_rule(
                 "users",
                 "email",

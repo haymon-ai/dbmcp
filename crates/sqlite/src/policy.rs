@@ -384,6 +384,7 @@ mod tests {
     use dbmcp_policy::{NamePart, Privacy, Process, ShapeError, Unfit};
     use dbmcp_source::{Mode, Timeout};
     use dbmcp_sql::SqlError;
+    use dbmcp_testing::PRIVACY_KEY;
     use sqlx::{AssertSqlSafe, Connection as _};
     use std::assert_matches;
     use std::sync::Arc;
@@ -402,8 +403,6 @@ mod tests {
         };
         SqliteSource::new(database, privacy, mode, Arc::default())
     }
-
-    const KEY: &str = "0123456789abcdef0123456789abcdef";
 
     /// `users.email` and `users.ssn` are ruled by [`rules_config`].
     const SETUP: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, name TEXT, ssn TEXT);
@@ -454,7 +453,7 @@ mod tests {
 
     fn rules_config() -> privacy::Config {
         privacy::Config {
-            key: Some(KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(vec![
                 column_rule(["main", "main", "users", "email"], "EMAIL_ADDRESS"),
                 column_rule(["main", "main", "users", "ssn"], "US_SSN"),

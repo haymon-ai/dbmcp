@@ -5,11 +5,10 @@
 use crate::{backend, catalog, common, probe, rows};
 
 use common::{
-    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
-    assert_timed_out, built_privacy, count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key,
-    is_email_token, keys, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
-    ruled_write_refusal, search_tests, shared_tests, stored_token, try_analyze, try_explain, try_list, try_read,
-    try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, Server, all_rows, analyze_ok, assert_timed_out, built_privacy,
+    count_id, count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys, masked_rows,
+    names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal, ruled_write_refusal, search_tests, shared_tests,
+    stored_token, try_analyze, try_explain, try_list, try_read, try_write, write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_mysql::types::{ObjectKind, ObjectsRequest};
@@ -21,6 +20,7 @@ use dbmcp_source::types::{
 };
 use dbmcp_sql::SqlError;
 use dbmcp_sql::support::Line;
+use dbmcp_testing::PRIVACY_KEY;
 use dbmcp_types::{database, privacy};
 use rmcp::model::ErrorData;
 use serde_json::Value;
@@ -503,13 +503,11 @@ async fn server_version() -> Line {
 }
 
 fn base_db_config(readonly: bool) -> database::Config {
+    let (host, port) = dbmcp_testing::env::seeded();
     database::Config {
         backend: database_backend(),
-        host: std::env::var("DBMCP_DB_HOST").unwrap_or_else(|_| "127.0.0.1".into()),
-        port: std::env::var("DBMCP_DB_PORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(3306),
+        host,
+        port,
         user: std::env::var("DBMCP_DB_USER").unwrap_or_else(|_| "root".into()),
         password: std::env::var("DBMCP_DB_PASSWORD").ok().map(Into::into),
         name: Some("app".into()),
@@ -1097,7 +1095,7 @@ async fn column_rules_writes_do_not_hand_their_session_to_later_calls() {
     let source = new_source(
         &single_connection_config(0),
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
         })),
@@ -3139,7 +3137,7 @@ fn ruled_source(user: Option<&str>, page_size: u16) -> MysqlSource {
     new_source(
         &database,
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
         })),
@@ -3185,7 +3183,7 @@ async fn column_rules_wildcard_keys_match_across_databases_and_refuse_writes() {
     let source = new_source(
         &base_db_config(false),
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(vec![privacy::ColumnRule {
                 name: "ids".into(),
                 item: 0,
@@ -3602,7 +3600,7 @@ async fn column_rules_restore_the_explain_format_after_a_pruned_plan() {
             ..base_db_config(false)
         },
         built_privacy(Some(&privacy::Config {
-            key: Some(PRIVACY_TEST_KEY.into()),
+            key: Some(PRIVACY_KEY.into()),
             rules: privacy::Rules::new(standard_rules()),
             ..privacy::Config::default()
         })),

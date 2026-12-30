@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
+use dbmcp_testing::log::Capture as Logs;
 use dbmcp_types::telemetry::{self, Channel, Destination, Sink};
 use http::{Request, Response};
 use opentelemetry::metrics::MeterProvider as _;
@@ -268,33 +269,14 @@ fn answer_one(
 ///
 /// Installs the global subscriber, so it needs nextest's one process per
 /// test; the reader and shutdown threads log outside a scoped default.
-pub(crate) fn capture() -> Arc<Mutex<Vec<u8>>> {
-    let buffer = Arc::new(Mutex::new(Vec::new()));
-    let writer = Arc::clone(&buffer);
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_ansi(false)
-        .without_time()
-        .with_writer(move || Buffer(Arc::clone(&writer)))
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("one subscriber per test process");
-    buffer
+pub(crate) fn capture() -> Logs {
+    let logs = Logs::default();
+    tracing::subscriber::set_global_default(logs.subscriber()).expect("one subscriber per test process");
+    logs
 }
 
-struct Buffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Buffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("buffer").extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-pub(crate) fn ours(buffer: &Mutex<Vec<u8>>) -> Vec<String> {
-    String::from_utf8_lossy(&buffer.lock().expect("buffer"))
+pub(crate) fn ours(logs: &Logs) -> Vec<String> {
+    logs.text()
         .lines()
         .filter(|line| line.contains("dbmcp_telemetry"))
         .map(ToOwned::to_owned)
