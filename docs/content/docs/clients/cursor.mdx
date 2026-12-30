@@ -78,4 +78,6 @@ For a server you started with `DBMCP_TRANSPORT=http`:
 }
 ```
 
+`DBMCP_TOKEN` is a client-side variable that holds the server's [`DBMCP_HTTP_AUTH_TOKEN`](/features/transports).
+
 Cursor also supports `envFile` to load variables from a `.env` file, so sensitive values like `DBMCP_DB_PASSWORD` can stay out of the JSON config.

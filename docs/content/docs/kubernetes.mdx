@@ -52,6 +52,7 @@ Pin a chart version with `--version <version>`. The chart version always matches
 | `http.host` | `0.0.0.0` |
 | `http.port` | `service.port` (default `9001`) |
 | `http.allowed_hosts` | The Service DNS names, `localhost`, `127.0.0.1`, `::1`, every non-wildcard `ingress.hosts[].host`, and the entries of `config.http.allowed_hosts` |
+| `http.allow_unauthenticated` | `true` when `auth.dangerouslyAllowUnauthenticated` is `true`, else unset |
 
 dbmcp matches `Host` headers exactly. If clients reach it under another name, such as a gateway hostname, add that name to `config.http.allowed_hosts`. Browser clients also need their origin in `config.http.allowed_origins`.
 
@@ -87,7 +88,7 @@ extraEnv:
       secretKeyRef: { name: reports-db, key: password }
 ```
 
-For other secret settings, such as an SSH key passphrase, add `extraEnv` entries with `secretKeyRef`. Mount key and certificate files with `extraVolumes` and `extraVolumeMounts`, and reference their paths in `config`.
+For other secret settings (`DBMCP_PRIVACY_KEY`, `DBMCP_SSH_PASSWORD`, `DBMCP_SSH_KEY_PASSPHRASE`, `DBMCP_TELEMETRY_HEADERS`), add `extraEnv` entries with `secretKeyRef`. Mount key and certificate files with `extraVolumes` and `extraVolumeMounts`, and reference their paths in `config`.
 
 ## Ingress
 

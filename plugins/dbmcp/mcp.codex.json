@@ -12,7 +12,8 @@
         "DBMCP_DB_USER",
         "DBMCP_DB_PASSWORD",
         "DBMCP_DB_NAME",
-        "DBMCP_TELEMETRY_MODE"
+        "DBMCP_TELEMETRY_MODE",
+        "DO_NOT_TRACK"
       ],
       "env": {
         "DBMCP_INSTALL_CHANNEL": "plugin"

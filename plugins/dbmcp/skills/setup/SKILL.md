@@ -53,7 +53,7 @@ sources:
 
 - The user picks both ids (suggest the database names): 1 to 32 of `a-z`, `0-9`, `-`; they become tool prefixes.
 - Tell the user in one line: root `privacy`, `ssh` and TLS fill every entry that does not set its own.
-- New entry: `backend`, `host`, `port`, `user`, `database`, `password` (SQLite: `backend`, `database` only); its own `ssh:` or TLS keys go under the entry. Password: keep a `${…}` the user already wrote, else a clear unique name; add an empty `NAME=` line to the `.env` below (Claude Code: create it, set as `env_file`) for the user to fill; check presence only (Safety).
+- New entry: `backend`, `host`, `port`, `user`, `name` (the database), `password` (SQLite: `backend`, `name` (the file path) only); its own `ssh:` or TLS keys go under the entry. Password: keep a `${…}` the user already wrote, else a clear unique name; add an empty `NAME=` line to the `.env` below (Claude Code: create it, set as `env_file`) for the user to fill; check presence only (Safety).
 - Then smoke test, then **Reconnect** in `/mcp` (Claude Code) or restart Codex.
 
 Smoke test (config only; `<vars>` names the files):

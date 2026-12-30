@@ -3,7 +3,7 @@ title: YAML format
 description: Structure of the dbmcp YAML config file, with an annotated example
 ---
 
-The config file is a YAML mapping. Top-level keys are `transport` and `log_level`, plus the sections `database`, `http`, `privacy`, `ssh`, and `telemetry`, and the `sources` map of [multiple sources](/features/multiple-sources), whose entries hold `database`, `privacy` (without `model`), and `ssh`. Every key is the YAML key listed in [Configuration](/configuration).
+The config file is a YAML mapping. Top-level keys are `transport`, `log_level`, and `hotreload`, plus the sections `database`, `http`, `privacy`, `ssh`, and `telemetry`, and the `sources` map of [multiple sources](/features/multiple-sources), whose entries hold `database`, `privacy` (without `model`), and `ssh`. Every key is the YAML key listed in [Configuration](/configuration).
 
 - **Keys** are snake_case and strict: an unknown key is an error that names the file, line, and column, plus the keys accepted at that level.
 - **Enum values** are kebab-case and case-sensitive (`backend: postgres`, `strict_host_key_checking: accept-new`).
@@ -22,6 +22,7 @@ A full annotated example:
 # Top-level settings
 transport: http          # stdio | http (default: stdio)
 log_level: info          # error | warn | info | debug | trace
+hotreload: true          # reload sources when a config or env file changes (default: true)
 
 database:
   backend: postgres      # mysql | mariadb | postgres | sqlite
@@ -33,6 +34,8 @@ database:
   # charset: utf8mb4     # MySQL/MariaDB only
   ssl: true
   ssl_ca: certs/ca.pem   # relative to this file's directory
+  # ssl_cert: certs/client.pem
+  # ssl_key: certs/client.key
   ssl_verify_cert: true
   ssl_verify_identity: true
   readonly: true        # default; write tools stay hidden
@@ -56,13 +59,16 @@ http:                    # used only with transport: http
 privacy:
   mode: full             # none | rules | full
   operator: mask         # replace | mask | redact | hash
+  # key: ${PRIVACY_KEY}  # hash key, ≥ 32 bytes; unset = random per process
   categories: [financial, government]
   # model: ~/models/bert-ner
+  # rules: …            # see /privacy/rules
 
 ssh:
   host: bastion.example.com   # setting ssh.host enables the tunnel
   port: 22
   user: deploy
+  # password: ${SSH_PASSWORD}   # instead of key
   key: ~/.ssh/id_ed25519
   # key_passphrase: ${SSH_KEY_PASSPHRASE}
   known_hosts: ~/.ssh/known_hosts
@@ -73,4 +79,9 @@ ssh:
 telemetry:
   mode: "off"            # off | otlp | log (default: off); quoted, since Helm reads a bare off as false
   # endpoint: https://otel.example.com   # your own collector (needs mode: otlp); unset = the default one
+  # headers:                            # only with endpoint
+  #   authorization: ${OTEL_TOKEN}
+  # ssl_ca: certs/otel-ca.pem           # only with an https endpoint
+  # resource_attributes:                # only with endpoint
+  #   deployment.environment: prod
 ```
