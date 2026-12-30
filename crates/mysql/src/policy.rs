@@ -1194,7 +1194,7 @@ mod tests {
         assert_eq!(numbers.len(), VALUE_FREE_ERRORS.len(), "duplicate error");
     }
 
-    /// Tests against the seeded database; `#[ignore]`d outside `./tests/run.sh` and CI.
+    /// Tests against the seeded database; the default nextest filter skips them.
     mod db {
         use super::*;
 
@@ -1215,7 +1215,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded MySQL or MariaDB container: ./tests/run.sh --filter mysql"]
         async fn origins_translate_described_columns() {
             let backend = match std::env::var("DBMCP_DB_BACKEND").as_deref() {
                 Ok("mariadb") => database::Backend::Mariadb,
@@ -1237,7 +1236,6 @@ mod tests {
         }
 
         #[tokio::test]
-        #[ignore = "needs the seeded MySQL or MariaDB container: ./tests/run.sh --filter mysql"]
         async fn opposite_backend_refuses_the_probe() {
             let (configured, server) = match std::env::var("DBMCP_DB_BACKEND").as_deref() {
                 Ok("mariadb") => (database::Backend::Mysql, database::Backend::Mariadb),

@@ -188,10 +188,6 @@ workspace = true
 dbmcp-app = { workspace = true }
 mimalloc = { workspace = true }
 
-[features]
-# Builds the functional suites, which need a running database.
-database-tests = []
-
 [dev-dependencies]
 dbmcp-backend = { workspace = true }
 dbmcp-config = { workspace = true }
@@ -216,12 +212,6 @@ tracing-subscriber = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = { workspace = true }
-
-[[test]]
-name = "functional"
-# Explicit, because the Docker build has no `tests/` to infer it from.
-path = "tests/functional/main.rs"
-required-features = ["database-tests"]
 
 # Backtraces keep file and line numbers; the smaller debug info links faster.
 [profile.dev]

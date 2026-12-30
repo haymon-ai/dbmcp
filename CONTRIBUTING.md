@@ -43,7 +43,7 @@ CI runs `cargo fmt --check` and will reject unformatted code.
 All code must pass Clippy with warnings treated as errors:
 
 ```bash
-cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings
+cargo clippy --workspace --tests -- -D warnings
 ```
 
 ### Error Handling
@@ -89,14 +89,14 @@ Adding or updating dependencies requires discussion. If your change needs a new 
 
 ### Running Tests
 
-**Unit tests** run with [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) (config: `.config/nextest.toml`), together with the integration tests that need no database. nextest cannot run doc tests, so those stay on `cargo test`:
+**Unit tests** run with [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) (config: `.config/nextest.toml`), together with the integration tests that need no database. nextest cannot run doc tests, so those stay on `cargo test --doc` (a plain `cargo test` also runs the database tests, which fail without a seeded database):
 
 ```bash
 cargo nextest run --workspace
 cargo test --doc --workspace       # doc tests
 ```
 
-**Functional tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. They build only with `--features dbmcp/database-tests`; `tests/run.sh` passes it and manages the full matrix:
+**Functional tests** (`tests/functional/`) run against real databases using Docker and need cargo-nextest. The default nextest filter skips them; `tests/run.sh` runs them and manages the full matrix:
 
 ```bash
 # Run the newest version per backend
@@ -147,8 +147,8 @@ CI automatically runs on every push and pull request:
 
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
-3. `cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit and integration tests on Linux, Windows, and macOS. The Windows and macOS jobs select test binaries by name: add a new one to both. `.config/nextest.toml` lists the modules that CI runs on Linux only
+3. `cargo clippy --workspace --tests -- -D warnings` — linting
+4. `cargo nextest run --workspace` — unit and integration tests on Linux, Windows, and macOS. `.config/nextest.toml` lists the modules that CI runs on Linux only
 5. `cargo test --doc --workspace` — doc tests
 6. Functional tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 

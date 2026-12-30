@@ -2,6 +2,10 @@
 # The database suites share one seeded database, so they run one at a time.
 db = { max-threads = 1 }
 
+# The database tests need a seeded database; their callers pass `--ignore-default-filter`.
+[profile.default]
+default-filter = 'not (binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/)))'
+
 [[profile.default.overrides]]
 filter = 'binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
@@ -37,4 +41,8 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 # CI runs these modules on Linux only.
 [[profile.ci.overrides]]
 platform = 'cfg(not(target_os = "linux"))'
-default-filter = 'not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))'
+default-filter = '''
+    not (binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/)))
+  & not (binary_id(dbmcp::integration) & test(/^(startup|process|approval)::/))
+  & not binary_id(dbmcp-shutdown::unix)
+'''
