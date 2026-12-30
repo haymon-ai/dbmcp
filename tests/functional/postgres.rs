@@ -5,10 +5,10 @@
 use crate::{backend, catalog, common, probe, rows};
 
 use common::{
-    Backend, Fixture, In, Kind, Listing, Server, analyze_ok, assert_timed_out, built_privacy, count_id, count_parent,
-    detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys, listed, masked_rows, names, read_ok,
-    rows, ruled_read, ruled_refusal, ruled_write, stored_k, stored_token, try_analyze, try_explain, try_list, try_read,
-    try_write, write_ok,
+    Backend, Fixture, In, Kind, Listing, Lists, NOTHING, Server, analyze_ok, assert_timed_out, built_privacy, count_id,
+    count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys, listed, masked_rows,
+    names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search, stored_k, stored_token, try_analyze,
+    try_explain, try_list, try_read, try_write, write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
@@ -156,6 +156,76 @@ fn single_connection_source(query_timeout: u64) -> PostgresSource {
 
 fn source_with_rules(page_size: u16) -> PostgresSource {
     common::source_with_rules(page_size)
+}
+
+#[tokio::test]
+async fn test_list_views_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::View, Some(1), &[("active", &[])]).await;
+}
+
+#[tokio::test]
+async fn test_list_procedures_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::Procedure, Some(1), &[("archive_order", &[])]).await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_filter_returns_only_matches() {
+    search::<PostgresSource>(
+        Kind::MaterializedView,
+        None,
+        &[(
+            "orders",
+            &[Lists::Exactly(&[
+                "mv_archived_orders",
+                "mv_orders_by_region",
+                "mv_recent_orders",
+            ])],
+        )],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_is_case_insensitive() {
+    search::<PostgresSource>(
+        Kind::MaterializedView,
+        None,
+        &[("ORDERS", &[Lists::SameAs(Some("orders"))])],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_no_match_returns_empty() {
+    search::<PostgresSource>(Kind::MaterializedView, None, &[("zzznomatchxyz", NOTHING)]).await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_supports_wildcard_semantics() {
+    search::<PostgresSource>(
+        Kind::MaterializedView,
+        None,
+        &[
+            ("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]),
+            ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])]),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
+    search::<PostgresSource>(
+        Kind::MaterializedView,
+        None,
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::MaterializedView, Some(1), &[("orders", &[])]).await;
 }
 
 /// Reads the server's `server_version_num`, for example `180001`.

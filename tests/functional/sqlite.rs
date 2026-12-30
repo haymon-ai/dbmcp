@@ -3,6 +3,7 @@
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
 //! `DB_PATH` names the seeded database that `tests/run.sh` generates with Docker Compose.
 
+use crate::shared::AUDIT_TRIGGERS;
 use crate::{common, rows};
 
 use common::{
@@ -589,13 +590,6 @@ async fn test_list_tables_detailed_reports_trigger() {
 }
 
 // ----- Triggers: search and detailed mode -----
-
-pub(crate) const AUDIT_TRIGGERS: &[&str] = &[
-    "posts_audit_after_insert",
-    "users_audit_after_delete",
-    "users_audit_after_insert",
-    "users_audit_after_update",
-];
 
 #[tokio::test]
 async fn test_list_triggers_detailed_returns_keyed_object_with_three_fields() {

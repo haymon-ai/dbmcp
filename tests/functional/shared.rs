@@ -1,15 +1,19 @@
-//! The checks that run on more than one backend: one module per check, with one test per backend it runs on.
-//!
-//! A test's path is `shared::<check>::<backend>`. A backend without a test in a module does not run that check.
+//! Functional checks that run on more than one backend, named `shared::<check>::<backend>`.
 
 use crate::common::*;
-use crate::sqlite::AUDIT_TRIGGERS;
 use dbmcp_mysql::MysqlSource;
 use dbmcp_postgres::PostgresSource;
 use dbmcp_source::types::{ExplainRequest, ReadRequest};
 use dbmcp_sqlite::SqliteSource;
 use dbmcp_types::{database, privacy};
 use serde_json::Value;
+
+pub(crate) const AUDIT_TRIGGERS: &[&str] = &[
+    "posts_audit_after_insert",
+    "users_audit_after_delete",
+    "users_audit_after_insert",
+    "users_audit_after_update",
+];
 
 mod test_write_query_insert_and_verify {
     use super::*;
@@ -2515,14 +2519,18 @@ mod test_list_views_search_is_case_insensitive {
 mod test_list_views_search_no_match_returns_empty {
     use super::*;
 
+    async fn check<B: Fixture>() {
+        search::<B>(Kind::View, None, &[("nonexistent_view_xyz", NOTHING)]).await;
+    }
+
     #[tokio::test]
     async fn mysql() {
-        search::<MysqlSource>(Kind::View, None, &[("nonexistent_view_xyz", NOTHING)]).await;
+        check::<MysqlSource>().await;
     }
 
     #[tokio::test]
     async fn postgres() {
-        search::<PostgresSource>(Kind::View, None, &[("nonexistent_view_xyz", NOTHING)]).await;
+        check::<PostgresSource>().await;
     }
 }
 
@@ -2587,15 +2595,6 @@ mod test_list_views_search_sql_meta_payloads_are_safe {
     }
 }
 
-mod test_list_views_search_paginates_filtered_results {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(Kind::View, Some(1), &[("active", &[])]).await;
-    }
-}
-
 mod test_list_triggers_search_filter_returns_only_matches {
     use super::*;
 
@@ -2636,19 +2635,23 @@ mod test_list_triggers_search_filter_returns_only_matches {
 mod test_list_triggers_search_is_case_insensitive {
     use super::*;
 
+    async fn check<B: Fixture>() {
+        search::<B>(Kind::Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])]).await;
+    }
+
     #[tokio::test]
     async fn mysql() {
-        search::<MysqlSource>(Kind::Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<MysqlSource>().await;
     }
 
     #[tokio::test]
     async fn postgres() {
-        search::<PostgresSource>(Kind::Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<PostgresSource>().await;
     }
 
     #[tokio::test]
     async fn sqlite() {
-        search::<SqliteSource>(Kind::Trigger, None, &[("AUDIT", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<SqliteSource>().await;
     }
 }
 
@@ -2674,19 +2677,23 @@ mod test_list_triggers_search_no_match_returns_empty {
 mod test_list_triggers_search_supports_wildcard_semantics {
     use super::*;
 
+    async fn check<B: Fixture>() {
+        search::<B>(Kind::Trigger, None, &[("%audit%", &[Lists::SameAs(Some("audit"))])]).await;
+    }
+
     #[tokio::test]
     async fn mysql() {
-        search::<MysqlSource>(Kind::Trigger, None, &[("%audit%", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<MysqlSource>().await;
     }
 
     #[tokio::test]
     async fn postgres() {
-        search::<PostgresSource>(Kind::Trigger, None, &[("%audit%", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<PostgresSource>().await;
     }
 
     #[tokio::test]
     async fn sqlite() {
-        search::<SqliteSource>(Kind::Trigger, None, &[("%audit%", &[Lists::SameAs(Some("audit"))])]).await;
+        check::<SqliteSource>().await;
     }
 }
 
@@ -2817,14 +2824,18 @@ mod test_list_functions_search_is_case_insensitive {
 mod test_list_functions_search_no_match_returns_empty {
     use super::*;
 
+    async fn check<B: Fixture>() {
+        search::<B>(Kind::Function, None, &[("nonexistent_function_xyz", NOTHING)]).await;
+    }
+
     #[tokio::test]
     async fn mysql() {
-        search::<MysqlSource>(Kind::Function, None, &[("nonexistent_function_xyz", NOTHING)]).await;
+        check::<MysqlSource>().await;
     }
 
     #[tokio::test]
     async fn postgres() {
-        search::<PostgresSource>(Kind::Function, None, &[("nonexistent_function_xyz", NOTHING)]).await;
+        check::<PostgresSource>().await;
     }
 }
 
@@ -3010,98 +3021,5 @@ mod test_list_procedures_search_sql_meta_payloads_are_safe {
             &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)],
         )
         .await;
-    }
-}
-
-mod test_list_procedures_search_paginates_filtered_results {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(Kind::Procedure, Some(1), &[("archive_order", &[])]).await;
-    }
-}
-
-mod test_list_materialized_views_search_filter_returns_only_matches {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(
-            Kind::MaterializedView,
-            None,
-            &[(
-                "orders",
-                &[Lists::Exactly(&[
-                    "mv_archived_orders",
-                    "mv_orders_by_region",
-                    "mv_recent_orders",
-                ])],
-            )],
-        )
-        .await;
-    }
-}
-
-mod test_list_materialized_views_search_is_case_insensitive {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(
-            Kind::MaterializedView,
-            None,
-            &[("ORDERS", &[Lists::SameAs(Some("orders"))])],
-        )
-        .await;
-    }
-}
-
-mod test_list_materialized_views_search_no_match_returns_empty {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(Kind::MaterializedView, None, &[("zzznomatchxyz", NOTHING)]).await;
-    }
-}
-
-mod test_list_materialized_views_search_supports_wildcard_semantics {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(
-            Kind::MaterializedView,
-            None,
-            &[
-                ("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]),
-                ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])]),
-            ],
-        )
-        .await;
-    }
-}
-
-mod test_list_materialized_views_search_sql_meta_payloads_are_safe {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(
-            Kind::MaterializedView,
-            None,
-            &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)],
-        )
-        .await;
-    }
-}
-
-mod test_list_materialized_views_search_paginates_filtered_results {
-    use super::*;
-
-    #[tokio::test]
-    async fn postgres() {
-        search::<PostgresSource>(Kind::MaterializedView, Some(1), &[("orders", &[])]).await;
     }
 }
