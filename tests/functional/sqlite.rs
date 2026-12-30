@@ -7,8 +7,7 @@
 //! ./tests/run.sh --filter sqlite
 //! ```
 
-mod common;
-mod rows;
+use crate::{common, rows};
 
 use common::{
     Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,

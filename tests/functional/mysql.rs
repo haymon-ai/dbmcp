@@ -7,10 +7,7 @@
 //! ./tests/run.sh --filter mysql      # MySQL
 //! ```
 
-mod catalog;
-mod common;
-mod probe;
-mod rows;
+use crate::{backend, catalog, common, probe, rows};
 
 use common::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, all_rows, analyze_ok,
@@ -3005,12 +3002,12 @@ async fn test_readonly_session_per_connection() {
 
 #[tokio::test]
 async fn http_probes_answer_without_token() {
-    probe::assert_ready(probe::backend_command("mysql", "root")).await;
+    probe::assert_ready(backend::command("mysql", "root")).await;
 }
 
 #[tokio::test]
 async fn http_readyz_fails_when_database_unreachable() {
-    probe::assert_unready(probe::unreachable(probe::backend_command("mysql", "root"))).await;
+    probe::assert_unready(probe::unreachable(backend::command("mysql", "root"))).await;
 }
 
 #[tokio::test]
@@ -4089,7 +4086,7 @@ async fn test_write_drop_database_evicts_its_pool() {
 
 #[tokio::test]
 async fn sources_serve_the_job_database_beside_sqlite() {
-    probe::assert_beside_sqlite("mysql", "root", "- `app`: MySQL or MariaDB database").await;
+    backend::assert_beside_sqlite("mysql", "root", "- `app`: MySQL or MariaDB database").await;
 }
 
 #[tokio::test]

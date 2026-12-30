@@ -218,53 +218,9 @@ tracing-subscriber = { workspace = true }
 libc = { workspace = true }
 
 [[test]]
-name = "startup"
-path = "tests/startup.rs"
-
-[[test]]
-name = "sources"
-path = "tests/sources.rs"
-
-[[test]]
-name = "process"
-path = "tests/process.rs"
-
-[[test]]
-name = "functional_mysql"
-path = "tests/functional/mysql.rs"
+name = "functional"
+path = "tests/functional/main.rs"
 required-features = ["database-tests"]
-
-[[test]]
-name = "functional_postgres"
-path = "tests/functional/postgres.rs"
-required-features = ["database-tests"]
-
-[[test]]
-name = "functional_sqlite"
-path = "tests/functional/sqlite.rs"
-required-features = ["database-tests"]
-
-[[test]]
-name = "functional_ssh"
-path = "tests/functional/ssh.rs"
-required-features = ["database-tests"]
-
-[[test]]
-name = "functional_telemetry"
-path = "tests/functional/telemetry.rs"
-required-features = ["database-tests"]
-
-[[test]]
-name = "approval_mysql"
-path = "tests/approval/mysql.rs"
-
-[[test]]
-name = "approval_postgres"
-path = "tests/approval/postgres.rs"
-
-[[test]]
-name = "approval_sqlite"
-path = "tests/approval/sqlite.rs"
 
 # Backtraces keep file and line numbers; the smaller debug info links faster.
 [profile.dev]

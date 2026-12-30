@@ -42,13 +42,13 @@ JOBS="${TESTS_JOBS:-3}"
 #
 # The versions are edited by hand together with compose.yml and ci.yml.
 #
-# Test binary names are derived by convention:
-#   functional → functional_$type (e.g. "functional_mysql", "functional_sqlite")
-#   ssh        → functional_ssh through the sshd service, once per mysql/postgres backend
+# Test suite names are derived by convention:
+#   functional → the `$type` module of the functional binary (e.g. "mysql", "sqlite")
+#   ssh        → its `ssh` module through the sshd service, once per mysql/postgres backend
 #   policy     → policy_$type for mysql/postgres: the backend crate's ignored
 #                lib tests, which call private policy functions on the database
 #                (ssh and policy also run dbmcp-app's ignored late-opening test)
-#   telemetry  → functional_telemetry against the HTTPS collector
+#   telemetry  → its `telemetry` module against the HTTPS collector
 MATRIX=(
     "mariadb_10_11:mysql:3306:"
     "mariadb_11_4:mysql:3306:"
@@ -274,7 +274,7 @@ run_telemetry() {
         env -u ALL_PROXY -u all_proxy -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy \
         TELEMETRY_ENDPOINT="$TELEMETRY_ENDPOINT" TELEMETRY_CA="$TELEMETRY_TLS/ca.pem" \
         TELEMETRY_COLLECTOR="$(docker compose -f "$COMPOSE_FILE" ps -q "$service")" \
-        cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional_telemetry)" 2>&1
+        cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^telemetry::/)" 2>&1
     ) || test_exit=$?
     echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
     local test_count
@@ -299,14 +299,14 @@ run_telemetry() {
 # Services that run the SSH suite: the tunnel does not depend on the database version.
 SSH_SERVICES=""
 
-# Returns space-separated list of test binaries for `service` of `db_type`
+# Returns space-separated list of test suites for `service` of `db_type`
 test_bins_for() {
     local service="$1"
     local db_type="$2"
-    local bins="functional_${db_type}"
+    local bins="${db_type}"
     if [ "$db_type" != "sqlite" ]; then
         bins="$bins policy_${db_type}"
-        [[ " $SSH_SERVICES " == *" $service "* ]] && bins="$bins functional_ssh"
+        [[ " $SSH_SERVICES " == *" $service "* ]] && bins="$bins ssh"
     fi
     echo "$bins"
 }
@@ -349,7 +349,7 @@ run_entry() {
         for bin in $test_bins; do
             test_output=$(
                 DB_PATH="$db_path" \
-                cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
+                cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$bin::/)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
             local count
@@ -381,7 +381,7 @@ run_entry() {
 
         echo "  Running cargo nextest..."
         for bin in $test_bins; do
-            if [ "$bin" = "functional_ssh" ]; then
+            if [ "$bin" = "ssh" ]; then
                 # Parallel entries take turns on the one sshd, which the SSH suite restarts.
                 local serial=()
                 [ -n "$ENTRY_DIR" ] && serial=(flock "$ENTRY_DIR/$bin.lock")
@@ -407,7 +407,7 @@ run_entry() {
                     ${tls_env[@]+"${tls_env[@]}"} \
                     ${serial[@]+"${serial[@]}"} \
                     cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast --run-ignored all \
-                        -E "binary_id(dbmcp::$bin) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
+                        -E "(binary_id(dbmcp::functional) & test(/^ssh::/)) | (package(dbmcp-app) & kind(lib) & test(/::tests::db::/))" 2>&1
                 ) || test_exit=$?
                 rm -f "$tls_ca"
             elif [ "$bin" = "policy_${db_type}" ]; then
@@ -418,7 +418,7 @@ run_entry() {
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::$bin)" 2>&1
+                    cargo nextest run --workspace --features dbmcp/database-tests --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$bin::/)" 2>&1
                 ) || test_exit=$?
             fi
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true

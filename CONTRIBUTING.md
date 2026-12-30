@@ -121,7 +121,7 @@ The script handles container lifecycle, port assignment, seeding, and cleanup au
 - Write tests for every new feature and bug fix.
 - Unit tests go alongside the code they test (in `#[cfg(test)]` modules).
 - Integration tests go in the `tests/` directory, organized by database backend.
-- A crate with several integration-test files builds them as one binary, `tests/it/main.rs` with one module per file: each test binary is a separate link.
+- A crate with several integration-test files builds them as one binary, `tests/integration/main.rs` with one module per file: each test binary is a separate link. The root package has a second binary, `tests/functional/main.rs`, for the tests that need a database.
 - Tests should be deterministic and not depend on external state beyond their declared setup.
 
 ### Adding or Dropping a Database Version
@@ -149,7 +149,7 @@ CI automatically runs on every push and pull request:
 1. Commit message validation — conventional commit format ([cocogitto](https://github.com/cocogitto/cocogitto))
 2. `cargo fmt --check` — formatting
 3. `cargo clippy --workspace --tests --features dbmcp/database-tests -- -D warnings` — linting
-4. `cargo nextest run --workspace` — unit tests, `crates/*/tests/it`, `crates/app/tests` and `tests/sources.rs` on Linux, Windows, and macOS (Windows and macOS select the database-free test binaries by name: add a new one to both jobs' lists); Linux also runs `tests/startup.rs`, `tests/process.rs` and `tests/approval/`
+4. `cargo nextest run --workspace` — unit tests, `crates/*/tests/integration`, `crates/app/tests` and the `sources` module of `tests/integration/` on Linux, Windows, and macOS (Windows and macOS select the database-free test binaries by name: add a new one to both jobs' lists, and a Linux-only module of `tests/integration/` to both jobs' filters); Linux also runs the `startup`, `process` and `approval` modules
 5. `cargo test --doc --workspace` — doc tests
 6. Integration tests against SQLite and the Supported versions (see `ci.yml` and [Supported versions](https://dbmcp.haymon.ai/supported-versions)), run with nextest from a test archive built once with `cargo nextest archive`. Pull requests test the newest version per backend; master and manual runs test every version
 

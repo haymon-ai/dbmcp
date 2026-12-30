@@ -18,7 +18,7 @@
 //! ./tests/run.sh --filter postgres   # PostgreSQL via sshd
 //! ```
 
-mod catalog;
+use crate::catalog;
 
 use std::path::Path;
 use std::process::Stdio;

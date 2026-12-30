@@ -1,4 +1,4 @@
-# functional_telemetry collector: OTLP/HTTPS in, one JSON line per export to stdout.
+# Collector of the functional `telemetry` tests: OTLP/HTTPS in, one JSON line per export to stdout.
 receivers:
     otlp:
         protocols:

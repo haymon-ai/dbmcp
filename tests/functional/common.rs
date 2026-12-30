@@ -1,5 +1,4 @@
 //! Calls, fixtures and checks the backend suites share, written once against [`Backend`].
-#![allow(dead_code, reason = "each suite runs a part of the checks")]
 
 use dbmcp_backend::ToolError;
 use dbmcp_miniglob::{Segment, parse};

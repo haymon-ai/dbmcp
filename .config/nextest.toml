@@ -3,13 +3,13 @@
 db = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'binary_id(dbmcp::functional_*) | (kind(lib) & test(/::tests::db::/))'
+filter = 'binary_id(dbmcp::functional) | (kind(lib) & test(/::tests::db::/))'
 test-group = 'db'
 
 # These tests time a `dbmcp` exit, so each runs alone.
 [[profile.default.overrides]]
 filter = '''
-    binary_id(dbmcp::process) & test(/^(log_mode_prints_the_decoded_preview_at_exit_within_two_seconds|sigint_shuts_down_with_the_exit_preview|signal_during_an_endless_query_still_shuts_down_in_time|repeated_sigint_during_shutdown_exits_at_once)$/)
+    binary_id(dbmcp::integration) & test(/^process::(log_mode_prints_the_decoded_preview_at_exit_within_two_seconds|sigint_shuts_down_with_the_exit_preview|signal_during_an_endless_query_still_shuts_down_in_time|repeated_sigint_during_shutdown_exits_at_once)$/)
 '''
 threads-required = 'num-test-threads'
 
@@ -21,8 +21,8 @@ filter = '''
   | binary_id(dbmcp-app::extension)
   | (binary_id(ureq-eyeballs) & test(/^tests::race_outcome_/))
   | (binary_id(dbmcp-telemetry) & test(/^export::tests::(close_|exit_export_)/))
-  | (binary_id(dbmcp::sources) & test(/_readiness$/))
-  | (binary_id(dbmcp::process) & test(/^(log_mode_counts_reloads_by_outcome|stalled_http_client_does_not_hold_shutdown)$/))
+  | (binary_id(dbmcp::integration) & test(/^sources::.*_readiness$/))
+  | (binary_id(dbmcp::integration) & test(/^process::(log_mode_counts_reloads_by_outcome|stalled_http_client_does_not_hold_shutdown)$/))
   | (binary_id(dbmcp-app) & test(/^lifecycle::tests::an_app_whose_catalog_is_empty_/))
 '''
 priority = 100
