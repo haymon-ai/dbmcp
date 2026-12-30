@@ -55,21 +55,21 @@ impl Features for PostgresSource {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_backend::testing;
+    use dbmcp_testing::tools;
 
     use super::*;
 
     #[test]
     fn texts_name_only_present_tools_and_parameters() {
-        for mode in testing::modes() {
-            testing::assert_texts_match_mode::<PostgresSource>(mode);
+        for mode in tools::modes() {
+            tools::assert_texts_match_mode::<PostgresSource>(mode);
         }
     }
 
     #[test]
     fn a_prefix_reaches_every_sibling_tool_name() {
-        for mode in testing::modes() {
-            testing::assert_prefix_reaches_siblings::<PostgresSource>(mode);
+        for mode in tools::modes() {
+            tools::assert_prefix_reaches_siblings::<PostgresSource>(mode);
         }
     }
 }

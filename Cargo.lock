@@ -965,13 +965,11 @@ version = "0.27.0"
 dependencies = [
  "dbmcp-mcp",
  "dbmcp-policy",
- "dbmcp-source",
  "dbmcp-sql-error",
  "dbmcp-types",
  "rmcp",
  "serde_json",
  "thiserror",
- "tokio",
 ]
 
 [[package]]
@@ -1277,6 +1275,8 @@ dependencies = [
 name = "dbmcp-testing"
 version = "0.27.0"
 dependencies = [
+ "dbmcp-mcp",
+ "dbmcp-source",
  "tokio",
  "toml",
  "tracing",

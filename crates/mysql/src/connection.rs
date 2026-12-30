@@ -281,7 +281,7 @@ mod tests {
     use std::assert_matches;
     use std::io::{Read as _, Write as _};
 
-    use dbmcp_backend::testing;
+    use dbmcp_testing::tools;
 
     use super::*;
 
@@ -391,7 +391,7 @@ mod tests {
     /// The first TLS record a source on `host` sends through a tunnel.
     async fn client_hello(host: &str) -> Vec<u8> {
         let host = host.to_owned();
-        testing::client_hello(agree, |address| async move {
+        tools::client_hello(agree, |address| async move {
             let config = database::Config {
                 host,
                 tunnel: Some(address),
