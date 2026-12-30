@@ -2,13 +2,8 @@
 //!
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
 //! `DB_PATH` names the seeded database that `tests/run.sh` generates with Docker Compose.
-//!
-//! ```bash
-//! ./tests/run.sh --filter sqlite
-//! ```
 
-mod common;
-mod rows;
+use crate::{common, rows};
 
 use common::{
     Backend, Fixture, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, built_privacy, count_id, count_parent,

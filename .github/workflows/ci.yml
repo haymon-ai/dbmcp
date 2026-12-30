@@ -111,7 +111,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/nextest-archive
       # The archive holds the functional suites; the database jobs run them.
-      - run: cargo-nextest nextest run $NEXTEST_REUSE -E 'not binary_id(dbmcp::functional_*)'
+      - run: cargo-nextest nextest run $NEXTEST_REUSE -E 'not binary_id(dbmcp::functional)'
 
   unit-windows:
     name: Unit Tests (windows-2025)
@@ -132,8 +132,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every database-free target that builds here.
-      - run: cargo nextest run --workspace --lib --bins --test it --test extension --test sources
+      # Every database-free target that builds here; nextest.toml leaves out the Linux-only modules.
+      - run: cargo nextest run --workspace --lib --bins --test integration --test extension
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   unit-macos:
@@ -154,8 +154,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@${{ env.NEXTEST_VERSION }}
-      # Every database-free target that builds here.
-      - run: cargo nextest run --workspace --lib --bins --test it --test extension --test sources
+      # Every database-free target that builds here; nextest.toml leaves out the Linux-only modules.
+      - run: cargo nextest run --workspace --lib --bins --test integration --test extension
 
   helm:
     name: Helm chart
@@ -368,6 +368,6 @@ jobs:
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'binary_id(dbmcp::functional_sqlite)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE -E 'binary_id(dbmcp::functional) & test(/^sqlite::/)'
         env:
           DB_PATH: /tmp/app.db

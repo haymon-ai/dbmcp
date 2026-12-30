@@ -1,15 +1,8 @@
 //! Functional tests for `PostgreSQL`.
 //!
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
-//!
-//! ```bash
-//! ./tests/run.sh --filter postgres
-//! ```
 
-mod catalog;
-mod common;
-mod probe;
-mod rows;
+use crate::{backend, catalog, common, probe, rows};
 
 use common::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, PRIVACY_TEST_KEY, Server, analyze_ok, assert_timed_out,
@@ -2236,12 +2229,12 @@ async fn test_readonly_session_per_connection() {
 
 #[tokio::test]
 async fn http_probes_answer_without_token() {
-    probe::assert_ready(probe::backend_command("postgres", "postgres")).await;
+    probe::assert_ready(backend::command("postgres", "postgres")).await;
 }
 
 #[tokio::test]
 async fn http_readyz_fails_when_database_unreachable() {
-    probe::assert_unready(probe::unreachable(probe::backend_command("postgres", "postgres"))).await;
+    probe::assert_unready(probe::unreachable(backend::command("postgres", "postgres"))).await;
 }
 
 #[tokio::test]
@@ -3660,7 +3653,7 @@ async fn failed_session_reset_closes_the_connection() {
 
 #[tokio::test]
 async fn sources_serve_the_job_database_beside_sqlite() {
-    probe::assert_beside_sqlite("postgres", "postgres", "- `app`: PostgreSQL database").await;
+    backend::assert_beside_sqlite("postgres", "postgres", "- `app`: PostgreSQL database").await;
 }
 
 #[tokio::test]

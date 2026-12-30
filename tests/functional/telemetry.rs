@@ -1,6 +1,6 @@
 //! Exports to an HTTPS collector through `telemetry.ssl_ca`.
-//!
-//! Run via `./tests/run.sh --filter telemetry`, which starts the collector.
+
+use crate::catalog::var;
 
 use std::collections::HashMap;
 use std::process::Command;
@@ -8,10 +8,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dbmcp_config::LoadOptions;
 use serde_json::Value;
-
-fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set (run via ./tests/run.sh)"))
-}
 
 /// The collector's exports so far: its stdout lines that parse as JSON.
 fn exports(container: &str) -> Vec<Value> {
@@ -45,9 +41,9 @@ fn metrics_of_run(export: &Value, run: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
-    let endpoint = env("TELEMETRY_ENDPOINT");
-    let ca = env("TELEMETRY_CA");
-    let container = env("TELEMETRY_COLLECTOR");
+    let endpoint = var("TELEMETRY_ENDPOINT");
+    let ca = var("TELEMETRY_CA");
+    let container = var("TELEMETRY_COLLECTOR");
     let run = format!(
         "run-{}-{}",
         std::process::id(),
