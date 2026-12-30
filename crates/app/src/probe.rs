@@ -144,6 +144,10 @@ impl ProbeError {
 ///
 /// Panics outside a Tokio runtime, or if the key-loading task panics.
 pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
+    probe(source, dbmcp_sql::GRACE).await
+}
+
+async fn probe(source: &Source, grace: Duration) -> Result<(), ProbeError> {
     let limit = ping_limit(source);
     let mut draft = source.clone();
     if let Some(ssh) = &mut draft.ssh {
@@ -169,7 +173,7 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     tokio::spawn(async move {
         let check = Arc::new(Check::new(Some(draft.id.as_str().into())));
         draft.database.tunnel = tunnel.as_ref().map(TunnelHandle::local_addr);
-        let mount = mount(&draft, check);
+        let mount = mount(&draft, check, grace);
         sender.send(mount.ping().await).ok();
         // Pool before tunnel: it connects through it.
         mount.shutdown().await;
@@ -181,13 +185,18 @@ pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
     }
 }
 
-fn mount(draft: &Source, check: Arc<Check>) -> Mount {
+fn mount(draft: &Source, check: Arc<Check>, grace: Duration) -> Mount {
     let (id, database, mode) = (draft.id.clone(), &draft.database, mode(draft));
     let privacy = Privacy::default();
     match database.backend {
-        Backend::Sqlite => Mount::new(id, SqliteSource::new(database, privacy, mode, check)),
-        Backend::Postgres => Mount::new(id, PostgresSource::new(database, privacy, mode, check)),
-        Backend::Mysql | Backend::Mariadb => Mount::new(id, MysqlSource::new(database, privacy, mode, check)),
+        Backend::Sqlite => Mount::new(id, SqliteSource::new(database, privacy, mode, check).with_grace(grace)),
+        Backend::Postgres => Mount::new(
+            id,
+            PostgresSource::new(database, privacy, mode, check).with_grace(grace),
+        ),
+        Backend::Mysql | Backend::Mariadb => {
+            Mount::new(id, MysqlSource::new(database, privacy, mode, check).with_grace(grace))
+        }
     }
 }
 
@@ -413,7 +422,6 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_database_silent_after_the_login_closes_without_a_query_timeout() {
         // The close comes at the probe's limit plus the backstop grace.
-        dbmcp_sql::testing::set_grace(Duration::from_millis(200));
         let (listener, port) = silent().await;
         let mut source = postgres(port);
         source.database.readonly = false;
@@ -437,7 +445,7 @@ pub(crate) mod tests {
                 .expect("accept the login");
             stream
         };
-        let (probed, stream) = tokio::join!(probe_source(&source), login);
+        let (probed, stream) = tokio::join!(probe(&source, Duration::from_millis(200)), login);
 
         assert_eq!(probed, Err(ProbeError::Unreachable));
         closed(stream).await;
