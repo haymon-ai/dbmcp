@@ -78,8 +78,7 @@ where
 
     /// Returns how long the client backstop waits beyond the query timeout.
     ///
-    /// Also caps the kill of a timed-out or cancelled statement. Defaults to
-    /// [`GRACE`](crate::GRACE).
+    /// Also caps the kill of a timed-out or cancelled statement.
     fn grace(&self) -> std::time::Duration {
         crate::GRACE
     }

@@ -15,10 +15,7 @@ use tracing::{debug, warn};
 use crate::connection::IntoSafeQuery;
 use crate::{Connection, SqlError};
 
-/// Default extra time the client backstop waits beyond the backend statement timeout.
-///
-/// Also caps the kill of a timed-out or cancelled statement. A connection
-/// gives its own through [`Connection::grace`].
+/// Default [`Connection::grace`].
 pub const GRACE: Duration = Duration::from_secs(5);
 
 const WRONG_NAME: &str = "database.host must be a name in the certificate; \
