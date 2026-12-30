@@ -9,6 +9,7 @@ mod postgres;
 #[allow(dead_code, reason = "the integration binary uses the rest")]
 mod probe;
 mod rows;
+mod shared;
 mod sqlite;
 mod ssh;
 mod telemetry;

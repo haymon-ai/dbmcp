@@ -349,7 +349,7 @@ run_entry() {
         for suite in $test_suites; do
             test_output=$(
                 DB_PATH="$db_path" \
-                cargo nextest run --workspace --ignore-default-filter --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
+                cargo nextest run --workspace --ignore-default-filter --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::|::$suite$/)" 2>&1
             ) || test_exit=$?
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
             local count
@@ -418,7 +418,7 @@ run_entry() {
             else
                 test_output=$(
                     DBMCP_DB_BACKEND="$backend" DBMCP_DB_HOST=127.0.0.1 DBMCP_DB_PORT="$host_port" \
-                    cargo nextest run --workspace --ignore-default-filter --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::/)" 2>&1
+                    cargo nextest run --workspace --ignore-default-filter --no-fail-fast -E "binary_id(dbmcp::functional) & test(/^$suite::|::$suite$/)" 2>&1
                 ) || test_exit=$?
             fi
             echo "$test_output" | grep -E "^ *(PASS|FAIL|SIG[A-Z]+|ABORT|TIMEOUT|LEAK|Summary) " || true
