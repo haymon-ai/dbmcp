@@ -1,6 +1,6 @@
 # CI and the release job replace this stage with prebuilt binaries via
 # `--build-context build=<dir>`, laid out as `out/<amd64|arm64>/dbmcp`.
-FROM rust:1.100.1-trixie@sha256:81a87d0b3d296888fc77f27fa8cd09a17b211a77f029254cbd6e67d148ec4539 AS build
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS build
 
 ARG TARGETARCH
 
@@ -17,7 +17,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     mkdir -p "/out/${TARGETARCH}" && \
     cp target/release/dbmcp "/out/${TARGETARCH}/dbmcp"
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 ARG TARGETARCH
 
