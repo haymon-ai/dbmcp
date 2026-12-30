@@ -243,10 +243,11 @@ impl App {
     /// # Panics
     ///
     /// Panics if the Tokio runtime cannot be built.
-    pub fn run_with(self, options: LoadOptions) -> ExitCode {
+    pub fn run_with(mut self, options: LoadOptions) -> ExitCode {
         panic::hook();
         let runtime = runtime();
-        let result = runtime.block_on(self.start(options));
+        // The future owns the app, so a storage, catalog or extension drops inside the runtime.
+        let result = runtime.block_on(async move { lifecycle::run(&mut self, options).await });
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
         runtime.shutdown_background();
@@ -255,10 +256,6 @@ impl App {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         }
-    }
-
-    async fn start(mut self, options: LoadOptions) -> Result<(), ErrorKind> {
-        lifecycle::run(&mut self, options).await
     }
 
     /// Loads the storage and the config, then starts tracing.
@@ -563,12 +560,12 @@ mod tests {
 
     #[test]
     fn a_failed_start_ends_in_the_failed_phase() {
-        let app = app();
+        let mut app = app();
         let status = app.status.subscribe();
         let mut options = LoadOptions::default();
         options.config_files = vec!["/nonexistent/dbmcp.yaml".into()];
 
-        let ended = runtime().block_on(app.start(options));
+        let ended = runtime().block_on(lifecycle::run(&mut app, options));
 
         assert!(ended.is_err());
         assert_eq!(status.borrow().phase(), Phase::Failed);
@@ -772,12 +769,12 @@ mod tests {
         }
         let listener = Listener::default();
         let kept = Arc::clone(&listener.0);
-        let app = app().extension(listener);
+        let mut app = app().extension(listener);
         let yaml = format!("transport: http\nhttp:\n  port: 0\n{SQLITE}");
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];
         let stop = async {
-            // `start` takes the app, so the receiver is reached through the extension only.
+            // The lifecycle borrows the app, so the receiver is reached through the extension only.
             let mut status = loop {
                 if let Some(init) = kept.lock().expect("lock").as_ref() {
                     break init.status.clone();
@@ -797,7 +794,7 @@ mod tests {
 
         let (ended, ()) = runtime().block_on(async {
             tokio::time::timeout(Duration::from_secs(20), async {
-                tokio::join!(app.start(options), stop)
+                tokio::join!(lifecycle::run(&mut app, options), stop)
             })
             .await
             .expect("the app stops in time")
