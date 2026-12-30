@@ -8,6 +8,7 @@ pub mod env;
 pub mod log;
 pub mod net;
 pub mod process;
+pub mod tools;
 
 /// A fixed privacy key of 32 bytes.
 pub const PRIVACY_KEY: &str = "0123456789abcdef0123456789abcdef";
