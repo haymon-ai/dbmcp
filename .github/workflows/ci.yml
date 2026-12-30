@@ -368,6 +368,6 @@ jobs:
       - name: Seed database
         run: sqlite3 /tmp/app.db < tests/seed/sqlite.sql
       - name: Functional tests
-        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional) & test(/^sqlite::/)'
+        run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E 'binary_id(dbmcp::functional) & test(/^sqlite::|::sqlite$/)'
         env:
           DB_PATH: /tmp/app.db

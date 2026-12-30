@@ -3,13 +3,13 @@
 //! Tests call the source methods directly, the ones each tool's `invoke` forwards to.
 //! `DB_PATH` names the seeded database that `tests/run.sh` generates with Docker Compose.
 
+use crate::shared::AUDIT_TRIGGERS;
 use crate::{common, rows};
 
 use common::{
-    Backend, Fixture, Kind, Listing, Lists, NOTHING, built_privacy, count_id, count_parent, detail_pages, details,
-    explain_ok, glob_key, is_email_token, keys, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read,
-    ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token, try_explain, try_read, try_write,
-    write_ok,
+    Backend, Fixture, Kind, Listing, built_privacy, count_id, count_parent, detail_pages, details, explain_ok,
+    glob_key, is_email_token, keys, masked_rows, names, read_ok, rows, ruled_insert_id, ruled_read, ruled_refusal,
+    ruled_write, stored_k, stored_token, try_explain, try_read, try_write, write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
@@ -125,149 +125,6 @@ fn source_with_operator(operator: privacy::Operator) -> SqliteSource {
 fn source_with_rules(page_size: u16) -> SqliteSource {
     common::source_with_rules(page_size)
 }
-
-shared_tests!(
-    SqliteSource,
-    test_write_query_insert_and_verify,
-    test_write_query_invalid_sql,
-    test_write_query_delete,
-    write_query_redacts_when_enabled,
-    write_query_response_cap_counts_returned_rows_it_drops,
-    test_write_query_update,
-    test_explain_query_select,
-    test_executes_sql,
-    test_read_query_with_comments,
-    test_read_query_with_line_comment,
-    test_read_query_null_values,
-    test_read_query_pagination_traverses_pages,
-    test_read_query_pagination_empty_result_no_next_cursor,
-    read_query_redacts_email_when_enabled,
-    read_query_unchanged_when_disabled,
-    read_query_applies_each_operator,
-    read_query_cuts_long_cells_and_reports_truncation,
-    read_query_response_cap_defers_dropped_rows_to_the_next_page,
-    read_query_redacts_before_cutting,
-    read_query_default_caps_leave_small_results_unchanged,
-    test_read_query_pagination_keeps_order_by_desc_when_merged,
-    test_read_query_pagination_duplicate_names_when_merged,
-    test_read_query_pagination_late_error_spares_merged_first_page,
-    read_query_keys_follow_select_order,
-    test_lists_tables,
-    test_list_tables_pagination_traverses_pages,
-    test_list_tables_respects_configured_page_size,
-    test_list_tables_detailed_with_search_only_fetches_filtered_subset("post", &["post_tags", "posts", "posts_fts"]),
-    test_list_tables_detailed_values_have_no_redundant_name_field("post"),
-    test_list_tables_detailed_paginates("post", &["post_tags", "posts", "posts_fts"]),
-    test_list_tables_detailed_key_order_matches_brief_order("post"),
-    test_list_views_returns_seeded_views,
-    test_list_views_excludes_base_tables,
-    test_list_views_pagination_traverses_pages,
-    test_list_triggers_returns_seeded_triggers,
-    test_list_triggers_detailed_search_narrows_payload,
-    test_read_query_pagination_preserves_inner_limit,
-    // A subquery limit is a `Skip` shape.
-    test_read_query_pagination_keeps_order_by_desc_when_skipped("LIMIT (SELECT 100)"),
-    test_read_query_pagination_duplicate_names_when_skipped("LIMIT (SELECT 100)"),
-    test_read_query_pagination_late_error_fails_skipped_page("LIMIT (SELECT 100)"),
-    read_query_response_cap_counts_unpaged_rows_it_drops("EXPLAIN SELECT * FROM users"),
-    column_rules_rewrite_each_operator_whole,
-    column_rules_keys_follow_select_order,
-    column_rules_apply_to_star_and_keep_nulls,
-    column_rules_hash_one_json_document_to_one_token_in_any_key_order,
-    column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection,
-    column_rules_read_min_and_max_as_the_placeholder,
-    column_rules_refuse_explaining_ruled_columns_in_conditions,
-    column_rules_refuse_multi_statement_writes,
-    column_rules_refuse_laundering_writes,
-    column_rules_refuse_derived_copies_into_hashed_columns,
-    column_rules_keep_positions_across_pages,
-    column_rules_refuse_row_counts_that_compare_or_multiply_ruled_values,
-    column_rules_keep_hash_on_bare_columns_through_views_ctes_and_unions,
-    column_rules_refuse_ruled_columns_outside_the_output,
-    column_rules_follow_views_and_refuse_ruled_view_bodies,
-    column_rules_refuse_conflicting_rules_in_one_column,
-    column_rules_redact_returning_rows,
-);
-
-search_tests!(
-    SqliteSource,
-    (
-        test_list_tables_search_filter_returns_only_matches,
-        Kind::Table,
-        None,
-        &[
-            ("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])]),
-            ("PoSt", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])
-        ]
-    ),
-    (
-        test_list_tables_search_no_match_returns_empty,
-        Kind::Table,
-        None,
-        &[("zzznosuch", NOTHING)]
-    ),
-    (
-        test_list_tables_search_supports_wildcard_semantics,
-        Kind::Table,
-        None,
-        &[("p_sts", &[Lists::With(&["posts"]), Lists::Without(&["post_tags"])])]
-    ),
-    (
-        test_list_tables_search_sql_meta_payloads_are_safe,
-        Kind::Table,
-        None,
-        &[("'; DROP TABLE users; --", NOTHING)]
-    ),
-    (
-        test_list_tables_search_paginates_filtered_results,
-        Kind::Table,
-        Some(1),
-        &[("post", &[Lists::Exactly(&["post_tags", "posts", "posts_fts"])])]
-    ),
-    (
-        test_list_triggers_search_filter_returns_only_matches,
-        Kind::Trigger,
-        None,
-        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])]
-    ),
-    (
-        test_list_triggers_search_is_case_insensitive,
-        Kind::Trigger,
-        None,
-        &[("AUDIT", &[Lists::SameAs(Some("audit"))])]
-    ),
-    (
-        test_list_triggers_search_no_match_returns_empty,
-        Kind::Trigger,
-        None,
-        &[("nonexistent_xyz", NOTHING)]
-    ),
-    (
-        test_list_triggers_search_supports_wildcard_semantics,
-        Kind::Trigger,
-        None,
-        &[("%audit%", &[Lists::SameAs(Some("audit"))])]
-    ),
-    (
-        test_list_triggers_search_sql_meta_payloads_are_safe,
-        Kind::Trigger,
-        None,
-        &[
-            ("'", NOTHING),
-            (";", NOTHING),
-            ("--", NOTHING),
-            ("\"", NOTHING),
-            ("/* */", NOTHING),
-            ("'; DROP TABLE users; --", NOTHING)
-        ]
-    ),
-    (
-        test_list_triggers_search_paginates_filtered_results,
-        Kind::Trigger,
-        Some(2),
-        &[("audit", &[Lists::Exactly(AUDIT_TRIGGERS)])]
-    ),
-);
 
 fn base_db_config(readonly: bool) -> database::Config {
     database::Config {
@@ -733,13 +590,6 @@ async fn test_list_tables_detailed_reports_trigger() {
 }
 
 // ----- Triggers: search and detailed mode -----
-
-const AUDIT_TRIGGERS: &[&str] = &[
-    "posts_audit_after_insert",
-    "users_audit_after_delete",
-    "users_audit_after_insert",
-    "users_audit_after_update",
-];
 
 #[tokio::test]
 async fn test_list_triggers_detailed_returns_keyed_object_with_three_fields() {

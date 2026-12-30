@@ -7,8 +7,8 @@ use crate::{backend, catalog, common, probe, rows};
 use common::{
     Backend, Fixture, In, Kind, Listing, Lists, NOTHING, Server, analyze_ok, assert_timed_out, built_privacy, count_id,
     count_parent, detail_pages, details, explain_ok, glob_key, has_key, is_email_token, keys, listed, masked_rows,
-    names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search_tests, shared_tests, stored_k, stored_token,
-    try_analyze, try_explain, try_list, try_read, try_write, write_ok,
+    names, read_ok, rows, ruled_read, ruled_refusal, ruled_write, search, stored_k, stored_token, try_analyze,
+    try_explain, try_list, try_read, try_write, write_ok,
 };
 use dbmcp_miniglob::Segment;
 use dbmcp_policy::Privacy;
@@ -158,289 +158,19 @@ fn source_with_rules(page_size: u16) -> PostgresSource {
     common::source_with_rules(page_size)
 }
 
-shared_tests!(
-    PostgresSource,
-    test_write_query_insert_and_verify,
-    test_write_query_invalid_sql,
-    test_write_query_delete,
-    write_query_response_cap_counts_returned_rows_it_drops,
-    test_write_query_update,
-    test_explain_query_select,
-    test_executes_sql,
-    test_read_query_with_comments,
-    test_read_query_with_line_comment,
-    test_executes_sql_cross_database,
-    test_explain_query_timeout_above_cap_is_rejected,
-    test_server_timeout_stops_slow_read,
-    test_explain_query_analyze_write_blocked,
-    test_explain_query_invalid_query,
-    test_read_query_explain_select_allowed,
-    test_write_query_cross_database,
-    test_explain_query_cross_database,
-    test_read_query_pagination_traverses_pages,
-    test_read_query_pagination_empty_result_no_next_cursor,
-    read_query_redacts_email_when_enabled,
-    read_query_unchanged_when_disabled,
-    read_query_applies_each_operator,
-    read_query_cuts_long_cells_and_reports_truncation,
-    read_query_response_cap_defers_dropped_rows_to_the_next_page,
-    read_query_redacts_before_cutting,
-    read_query_default_caps_leave_small_results_unchanged,
-    test_read_query_pagination_keeps_order_by_desc_when_merged,
-    test_read_query_pagination_duplicate_names_when_merged,
-    test_read_query_pagination_late_error_spares_merged_first_page,
-    read_query_keys_follow_select_order,
-    test_lists_tables,
-    test_list_tables_pagination_traverses_pages,
-    test_list_tables_respects_configured_page_size,
-    test_lists_tables_cross_database,
-    test_list_tables_omitted_database_falls_back_to_default,
-    test_list_tables_detailed_with_search_only_fetches_filtered_subset(
-        "order",
-        &["erp_orders", "order_items", "orders"]
-    ),
-    test_list_tables_detailed_values_have_no_redundant_name_field("order"),
-    test_list_tables_detailed_paginates("order", &["erp_orders", "order_items", "orders"]),
-    test_list_tables_detailed_key_order_matches_brief_order("order"),
-    test_list_views_returns_seeded_views,
-    test_list_views_excludes_base_tables,
-    test_list_views_empty_for_view_less_database,
-    test_list_views_pagination_traverses_pages,
-    test_list_triggers_returns_seeded_triggers,
-    test_list_triggers_empty_for_trigger_less_database,
-    test_list_functions_returns_seeded_functions,
-    test_list_procedures_returns_seeded_procedures,
-    test_lists_databases,
-    test_lists_databases_includes_cross_db,
-    test_list_databases_pagination_traverses_pages,
-    test_list_databases_respects_configured_page_size,
-    test_objects_kind_database_lists_only_the_pinned_database,
-    test_objects_kind_database_rejects_database_parameter,
-    test_uses_default_pool_for_matching_database,
-    test_read_query_pagination_preserves_inner_limit,
-    // `FETCH FIRST` is a `Skip` shape.
-    test_read_query_pagination_keeps_order_by_desc_when_skipped("FETCH FIRST 100 ROWS ONLY"),
-    test_read_query_pagination_duplicate_names_when_skipped("FETCH FIRST 100 ROWS ONLY"),
-    test_read_query_pagination_late_error_fails_skipped_page("FETCH FIRST 100 ROWS ONLY"),
-    read_query_response_cap_counts_unpaged_rows_it_drops("SHOW ALL"),
-    column_rules_rewrite_each_operator_whole,
-    column_rules_keys_follow_select_order,
-    column_rules_apply_to_star_and_keep_nulls,
-    column_rules_hash_one_json_document_to_one_token_in_any_key_order,
-    column_rules_hash_token_differs_from_a_literal_hashed_by_global_detection,
-    column_rules_read_min_and_max_as_the_placeholder,
-    column_rules_refuse_explaining_ruled_columns_in_conditions,
-    column_rules_refuse_multi_statement_writes,
-    column_rules_refuse_laundering_writes,
-    column_rules_refuse_derived_copies_into_hashed_columns,
-    column_rules_keep_positions_across_pages,
-    column_rules_refuse_conflicting_rules_in_one_column,
-    column_rules_redact_returning_rows,
-    column_rules_replace_and_drop_views,
-    test_read_query_timeout_above_cap_is_rejected,
-);
+#[tokio::test]
+async fn test_list_views_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::View, Some(1), &[("active", &[])]).await;
+}
 
-search_tests!(
-    PostgresSource,
-    (
-        test_list_tables_search_filter_returns_only_matches,
-        Kind::Table,
-        None,
-        &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
-    ),
-    (
-        test_list_tables_search_is_case_insensitive,
-        Kind::Table,
-        None,
-        &[("ORDER", &[Lists::SameAs(Some("order"))])]
-    ),
-    (
-        test_list_tables_search_no_match_returns_empty,
-        Kind::Table,
-        None,
-        &[("nonexistent_concept_xyz", NOTHING)]
-    ),
-    (
-        test_list_tables_search_supports_wildcard_semantics,
-        Kind::Table,
-        None,
-        &[("_rder", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
-    ),
-    (
-        test_list_tables_search_sql_meta_payloads_are_safe,
-        Kind::Table,
-        None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_tables_search_paginates_filtered_results,
-        Kind::Table,
-        Some(2),
-        &[("order", &[Lists::Exactly(&["erp_orders", "order_items", "orders"])])]
-    ),
-    (
-        test_list_views_search_filter_returns_only_matches,
-        Kind::View,
-        None,
-        &[("active", &[Lists::Exactly(&["active_orders", "active_users"])])]
-    ),
-    (
-        test_list_views_search_is_case_insensitive,
-        Kind::View,
-        None,
-        &[("ACTIVE", &[Lists::SameAs(Some("active"))])]
-    ),
-    (
-        test_list_views_search_no_match_returns_empty,
-        Kind::View,
-        None,
-        &[("nonexistent_view_xyz", NOTHING)]
-    ),
-    (
-        test_list_views_search_supports_wildcard_semantics,
-        Kind::View,
-        None,
-        &[
-            ("active%users", &[Lists::Exactly(&["active_users"])]),
-            ("a_chived", &[Lists::With(&["archived_orders"])])
-        ]
-    ),
-    (
-        test_list_views_search_sql_meta_payloads_are_safe,
-        Kind::View,
-        None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_views_search_paginates_filtered_results,
-        Kind::View,
-        Some(1),
-        &[("active", &[])]
-    ),
-    (
-        test_list_triggers_search_filter_returns_only_matches,
-        Kind::Trigger,
-        None,
-        &[("audit", &[Lists::Exactly(&["orders_audit_trigger"])])]
-    ),
-    (
-        test_list_triggers_search_is_case_insensitive,
-        Kind::Trigger,
-        None,
-        &[("AUDIT", &[Lists::SameAs(Some("audit"))])]
-    ),
-    (
-        test_list_triggers_search_no_match_returns_empty,
-        Kind::Trigger,
-        None,
-        &[("nonexistent_trigger_xyz", NOTHING)]
-    ),
-    (
-        test_list_triggers_search_supports_wildcard_semantics,
-        Kind::Trigger,
-        None,
-        &[("%audit%", &[Lists::SameAs(Some("audit"))])]
-    ),
-    (
-        test_list_triggers_search_sql_meta_payloads_are_safe,
-        Kind::Trigger,
-        None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_triggers_search_paginates_filtered_results,
-        Kind::Trigger,
-        Some(1),
-        &[("before", &[])]
-    ),
-    (
-        test_list_functions_search_filter_returns_only_matches,
-        Kind::Function,
-        None,
-        &[(
-            "calc_order",
-            &[Lists::Exactly(&[
-                "calc_order_subtotal",
-                "calc_order_total",
-                "calc_order_total"
-            ])]
-        )]
-    ),
-    (
-        test_list_functions_search_is_case_insensitive,
-        Kind::Function,
-        None,
-        &[("CALC_ORDER", &[Lists::SameAs(Some("calc_order"))])]
-    ),
-    (
-        test_list_functions_search_no_match_returns_empty,
-        Kind::Function,
-        None,
-        &[("nonexistent_function_xyz", NOTHING)]
-    ),
-    (
-        test_list_functions_search_supports_wildcard_semantics,
-        Kind::Function,
-        None,
-        &[("c_lc", &[Lists::Containing("calc")])]
-    ),
-    (
-        test_list_functions_search_sql_meta_payloads_are_safe,
-        Kind::Function,
-        None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_functions_search_paginates_filtered_results,
-        Kind::Function,
-        Some(1),
-        &[("calc_order", &[])]
-    ),
-    (
-        test_list_procedures_search_filter_returns_only_matches,
-        Kind::Procedure,
-        None,
-        &[(
-            "archive_order",
-            &[Lists::Exactly(&[
-                "archive_order",
-                "archive_order_history",
-                "archive_order_history"
-            ])]
-        )]
-    ),
-    (
-        test_list_procedures_search_is_case_insensitive,
-        Kind::Procedure,
-        None,
-        &[("ARCHIVE_ORDER", &[Lists::SameAs(Some("archive_order"))])]
-    ),
-    (
-        test_list_procedures_search_no_match_returns_empty,
-        Kind::Procedure,
-        None,
-        &[("nonexistent_procedure_xyz", NOTHING)]
-    ),
-    (
-        test_list_procedures_search_supports_wildcard_semantics,
-        Kind::Procedure,
-        None,
-        &[("a_chive", &[Lists::Containing("archive")])]
-    ),
-    (
-        test_list_procedures_search_sql_meta_payloads_are_safe,
-        Kind::Procedure,
-        None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_procedures_search_paginates_filtered_results,
-        Kind::Procedure,
-        Some(1),
-        &[("archive_order", &[])]
-    ),
-    (
-        test_list_materialized_views_search_filter_returns_only_matches,
+#[tokio::test]
+async fn test_list_procedures_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::Procedure, Some(1), &[("archive_order", &[])]).await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_filter_returns_only_matches() {
+    search::<PostgresSource>(
         Kind::MaterializedView,
         None,
         &[(
@@ -448,44 +178,55 @@ search_tests!(
             &[Lists::Exactly(&[
                 "mv_archived_orders",
                 "mv_orders_by_region",
-                "mv_recent_orders"
-            ])]
-        )]
-    ),
-    (
-        test_list_materialized_views_search_is_case_insensitive,
+                "mv_recent_orders",
+            ])],
+        )],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_is_case_insensitive() {
+    search::<PostgresSource>(
         Kind::MaterializedView,
         None,
-        &[("ORDERS", &[Lists::SameAs(Some("orders"))])]
-    ),
-    (
-        test_list_materialized_views_search_no_match_returns_empty,
-        Kind::MaterializedView,
-        None,
-        &[("zzznomatchxyz", NOTHING)]
-    ),
-    (
-        test_list_materialized_views_search_supports_wildcard_semantics,
+        &[("ORDERS", &[Lists::SameAs(Some("orders"))])],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_no_match_returns_empty() {
+    search::<PostgresSource>(Kind::MaterializedView, None, &[("zzznomatchxyz", NOTHING)]).await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_supports_wildcard_semantics() {
+    search::<PostgresSource>(
         Kind::MaterializedView,
         None,
         &[
             ("mv_orders%region", &[Lists::Exactly(&["mv_orders_by_region"])]),
-            ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])])
-        ]
-    ),
-    (
-        test_list_materialized_views_search_sql_meta_payloads_are_safe,
+            ("mv_or_ers_by_region", &[Lists::With(&["mv_orders_by_region"])]),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_sql_meta_payloads_are_safe() {
+    search::<PostgresSource>(
         Kind::MaterializedView,
         None,
-        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)]
-    ),
-    (
-        test_list_materialized_views_search_paginates_filtered_results,
-        Kind::MaterializedView,
-        Some(1),
-        &[("orders", &[])]
-    ),
-);
+        &[("'", NOTHING), (";", NOTHING), ("--", NOTHING), ("\\", NOTHING)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_list_materialized_views_search_paginates_filtered_results() {
+    search::<PostgresSource>(Kind::MaterializedView, Some(1), &[("orders", &[])]).await;
+}
 
 /// Reads the server's `server_version_num`, for example `180001`.
 async fn server_version_num() -> i64 {

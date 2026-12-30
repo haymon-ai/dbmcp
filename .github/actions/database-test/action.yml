@@ -34,7 +34,7 @@ runs:
         } >> "$GITHUB_ENV"
     - name: Functional tests
       shell: bash
-      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional) & test(/^$DB_FAMILY::/)"
+      run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "binary_id(dbmcp::functional) & test(/^$DB_FAMILY::|::$DB_FAMILY$/)"
     - name: Policy and late opening tests
       shell: bash
       run: cargo-nextest nextest run $NEXTEST_REUSE --ignore-default-filter -E "(package(dbmcp-$DB_FAMILY) | package(dbmcp-app)) & kind(lib) & test(/::tests::db::/)"

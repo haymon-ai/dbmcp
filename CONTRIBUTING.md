@@ -121,6 +121,7 @@ The script handles container lifecycle, port assignment, seeding, and cleanup au
 - Write tests for every new feature and bug fix.
 - Unit tests go alongside the code they test (in `#[cfg(test)]` modules).
 - Integration tests go in `tests/integration/`: one binary per crate, one module per file, because each test binary is a separate link. Tests that need a database go in the root package's second binary, `tests/functional/`.
+- A functional check for more than one backend goes in `tests/functional/shared.rs`: one module with the check and one `#[tokio::test]` per backend it runs on.
 - Tests should be deterministic and not depend on external state beyond their declared setup.
 
 ### Adding or Dropping a Database Version
