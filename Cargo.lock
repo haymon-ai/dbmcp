@@ -929,6 +929,7 @@ dependencies = [
  "axum",
  "dbmcp-cli",
  "dbmcp-config",
+ "dbmcp-env",
  "dbmcp-mcp",
  "dbmcp-mysql",
  "dbmcp-policy",
