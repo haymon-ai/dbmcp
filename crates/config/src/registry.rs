@@ -38,9 +38,16 @@ pub struct Setting {
     /// Env var name, e.g. `DBMCP_DB_HOST`; `None` for a YAML-only setting.
     pub env: Option<&'static str>,
     pub kind: Kind,
+    /// Whether the value is a credential: its config field is a `SecretString`.
+    pub secret: bool,
 }
 
 impl Setting {
+    const fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
     /// Returns whether a `sources:` entry may set it: `database`, `privacy` and `ssh`, but `privacy.model`.
     pub(crate) fn per_source(self) -> bool {
         self != PRIVACY_MODEL
@@ -378,12 +385,18 @@ const fn setting(path: &'static str, env: &'static str, kind: Kind) -> Setting {
         path,
         env: Some(env),
         kind,
+        secret: false,
     }
 }
 
 /// A setting set only in config files, for values with no sensible env form.
 const fn yaml_only(path: &'static str, kind: Kind) -> Setting {
-    Setting { path, env: None, kind }
+    Setting {
+        path,
+        env: None,
+        kind,
+        secret: false,
+    }
 }
 
 pub const TRANSPORT: Setting = setting("transport", "DBMCP_TRANSPORT", choice(&TRANSPORT_NAMES));
@@ -393,7 +406,7 @@ pub const DB_BACKEND: Setting = setting("database.backend", "DBMCP_DB_BACKEND", 
 pub const DB_HOST: Setting = setting("database.host", "DBMCP_DB_HOST", Kind::Text);
 pub const DB_PORT: Setting = setting("database.port", "DBMCP_DB_PORT", int(0, u16::MAX as u64));
 pub const DB_USER: Setting = setting("database.user", "DBMCP_DB_USER", Kind::Text);
-pub const DB_PASSWORD: Setting = setting("database.password", "DBMCP_DB_PASSWORD", Kind::Text);
+pub const DB_PASSWORD: Setting = setting("database.password", "DBMCP_DB_PASSWORD", Kind::Text).secret();
 pub const DB_NAME: Setting = setting("database.name", "DBMCP_DB_NAME", Kind::Text);
 pub const DB_CHARSET: Setting = setting("database.charset", "DBMCP_DB_CHARSET", Kind::Text);
 pub const DB_SSL: Setting = setting("database.ssl", "DBMCP_DB_SSL", Kind::Bool);
@@ -442,7 +455,7 @@ pub const HTTP_HOST: Setting = setting("http.host", "DBMCP_HTTP_HOST", Kind::Tex
 pub const HTTP_PORT: Setting = setting("http.port", "DBMCP_HTTP_PORT", int(0, u16::MAX as u64));
 pub const HTTP_ALLOWED_ORIGINS: Setting = setting("http.allowed_origins", "DBMCP_HTTP_ALLOWED_ORIGINS", LIST);
 pub const HTTP_ALLOWED_HOSTS: Setting = setting("http.allowed_hosts", "DBMCP_HTTP_ALLOWED_HOSTS", LIST);
-pub const HTTP_AUTH_TOKEN: Setting = setting("http.auth_token", "DBMCP_HTTP_AUTH_TOKEN", Kind::Text);
+pub const HTTP_AUTH_TOKEN: Setting = setting("http.auth_token", "DBMCP_HTTP_AUTH_TOKEN", Kind::Text).secret();
 pub const HTTP_ALLOW_UNAUTHENTICATED: Setting = setting(
     "http.allow_unauthenticated",
     "DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED",
@@ -454,7 +467,7 @@ pub const PRIVACY_OPERATOR: Setting = setting(
     "DBMCP_PRIVACY_OPERATOR",
     choice(&PRIVACY_OPERATOR_NAMES),
 );
-pub const PRIVACY_KEY: Setting = setting("privacy.key", "DBMCP_PRIVACY_KEY", Kind::Text);
+pub const PRIVACY_KEY: Setting = setting("privacy.key", "DBMCP_PRIVACY_KEY", Kind::Text).secret();
 pub const PRIVACY_CATEGORIES: Setting = setting(
     "privacy.categories",
     "DBMCP_PRIVACY_CATEGORIES",
@@ -467,9 +480,9 @@ pub const PRIVACY_RULES: Setting = yaml_only("privacy.rules", Kind::Rules);
 pub const SSH_HOST: Setting = setting("ssh.host", "DBMCP_SSH_HOST", Kind::Text);
 pub const SSH_PORT: Setting = setting("ssh.port", "DBMCP_SSH_PORT", int(1, u16::MAX as u64));
 pub const SSH_USER: Setting = setting("ssh.user", "DBMCP_SSH_USER", Kind::Text);
-pub const SSH_PASSWORD: Setting = setting("ssh.password", "DBMCP_SSH_PASSWORD", Kind::Text);
+pub const SSH_PASSWORD: Setting = setting("ssh.password", "DBMCP_SSH_PASSWORD", Kind::Text).secret();
 pub const SSH_KEY: Setting = setting("ssh.key", "DBMCP_SSH_KEY", HOME_PATH);
-pub const SSH_KEY_PASSPHRASE: Setting = setting("ssh.key_passphrase", "DBMCP_SSH_KEY_PASSPHRASE", Kind::Text);
+pub const SSH_KEY_PASSPHRASE: Setting = setting("ssh.key_passphrase", "DBMCP_SSH_KEY_PASSPHRASE", Kind::Text).secret();
 pub const SSH_KNOWN_HOSTS: Setting = setting("ssh.known_hosts", "DBMCP_SSH_KNOWN_HOSTS", HOME_PATH);
 pub const SSH_STRICT_HOST_KEY_CHECKING: Setting = setting(
     "ssh.strict_host_key_checking",
@@ -484,7 +497,7 @@ pub const SSH_KEEPALIVE_INTERVAL: Setting = setting(
 pub const SSH_LOCAL_PORT: Setting = setting("ssh.local_port", "DBMCP_SSH_LOCAL_PORT", int(1, u16::MAX as u64));
 pub const TELEMETRY_MODE: Setting = setting("telemetry.mode", "DBMCP_TELEMETRY_MODE", choice(&TELEMETRY_MODE_NAMES));
 pub const TELEMETRY_ENDPOINT: Setting = setting("telemetry.endpoint", "DBMCP_TELEMETRY_ENDPOINT", Kind::Text);
-pub const TELEMETRY_HEADERS: Setting = setting("telemetry.headers", "DBMCP_TELEMETRY_HEADERS", Kind::Map);
+pub const TELEMETRY_HEADERS: Setting = setting("telemetry.headers", "DBMCP_TELEMETRY_HEADERS", Kind::Map).secret();
 pub const TELEMETRY_SSL_CA: Setting = setting("telemetry.ssl_ca", "DBMCP_TELEMETRY_SSL_CA", FILE_PATH);
 pub const TELEMETRY_RESOURCE_ATTRIBUTES: Setting = setting(
     "telemetry.resource_attributes",

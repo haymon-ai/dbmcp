@@ -17,6 +17,7 @@ mod choices;
 mod entry;
 mod error;
 mod interpolate;
+mod known;
 mod loader;
 mod node;
 mod options;
@@ -30,6 +31,7 @@ mod validate;
 
 pub use entry::Entries;
 pub use error::LoadError;
+pub use known::{KnownSetting, known_settings};
 pub use loader::{Broken, Loaded, load};
 pub use node::parse_yaml;
 pub use options::{Document, LoadOptions, home_dir};
