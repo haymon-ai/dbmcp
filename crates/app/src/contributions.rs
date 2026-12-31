@@ -164,7 +164,7 @@ mod tests {
 
     impl CallGuard for PerCaller {
         fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
-            Box::pin(std::future::ready(Verdict::allow()))
+            unreachable!()
         }
 
         fn scope<'a>(&'a self, _: &'a Scope<'a>) -> Option<Scoped<'a>> {

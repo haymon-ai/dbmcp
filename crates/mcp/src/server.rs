@@ -2365,12 +2365,9 @@ mod tests {
         assert_eq!(initialized(&server, as_caller("eve")).await.instructions, None);
     }
 
-    /// Guard granting caller `jane` every tool; counts its scopes and checks.
+    /// Guard granting caller `jane` every tool.
     #[derive(Clone, Default)]
-    struct PerCaller {
-        scopes: Arc<AtomicUsize>,
-        checks: Arc<AtomicUsize>,
-    }
+    struct PerCaller(Arc<AtomicUsize>);
 
     struct Granted(bool);
 
@@ -2382,12 +2379,11 @@ mod tests {
 
     impl CallGuard for PerCaller {
         fn check<'a>(&'a self, _: &'a crate::Call<'a>) -> crate::Check<'a> {
-            self.checks.fetch_add(1, Ordering::SeqCst);
-            Box::pin(std::future::ready(Verdict::allow()))
+            panic!("a listing asks the scope, not each tool");
         }
 
         fn scope<'a>(&'a self, scope: &'a crate::Scope<'a>) -> Option<crate::Scoped<'a>> {
-            self.scopes.fetch_add(1, Ordering::SeqCst);
+            self.0.fetch_add(1, Ordering::SeqCst);
             let jane = scope.caller.get::<Identity>() == Some(&Identity("jane"));
             Some(Box::pin(std::future::ready(
                 Box::new(Granted(jane)) as Box<dyn crate::Decide>
@@ -2406,8 +2402,7 @@ mod tests {
         let janes = initialized(&server, as_caller("jane")).await.instructions;
 
         assert!(janes.is_some_and(|janes| janes.contains("- `hr`")));
-        assert_eq!(guard.scopes.load(Ordering::SeqCst), 3);
-        assert_eq!(guard.checks.load(Ordering::SeqCst), 0, "a listing asks no tool alone");
+        assert_eq!(guard.0.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test(start_paused = true)]

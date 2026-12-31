@@ -349,7 +349,6 @@ impl Caller {
         }
     }
 
-    /// What every listed call of this caller shares.
     pub(crate) fn scope(&self) -> Scope<'_> {
         Scope {
             caller: &self.extensions,
@@ -365,14 +364,19 @@ impl Caller {
         facts: &'a Facts,
         tool: &'static str,
     ) -> Call<'a> {
+        let Scope {
+            caller,
+            client,
+            protocol,
+        } = self.scope();
         Call {
             id,
             source,
             facts: Some(facts),
             tool,
-            caller: &self.extensions,
-            client: self.client.as_deref(),
-            protocol: self.protocol,
+            caller,
+            client,
+            protocol,
             statement: None,
         }
     }
