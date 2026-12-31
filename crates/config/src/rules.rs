@@ -171,13 +171,10 @@ pub(crate) fn resolve_anywhere(
     operator: privacy::Operator,
 ) -> Vec<Diagnostic> {
     // A missing name is refused on some backends only, and would hide the repeats there.
-    let name = Some(database.name.clone().unwrap_or_default());
+    let mut database = database.clone();
+    database.name.get_or_insert_default();
     let mut found = choices::DB_BACKEND.iter().map(|&(_, backend)| {
-        let database = database::Config {
-            backend,
-            name: name.clone(),
-            ..database.clone()
-        };
+        database.backend = backend;
         resolve(rules, &database, operator).err().unwrap_or_default()
     });
     let mut common = found.next().unwrap_or_default();
@@ -373,7 +370,7 @@ fn entity(node: &Node) -> Result<Entity, String> {
         Node::Str(text) => text
             .parse()
             .map_err(|_| "unknown entity type; see the data types page".into()),
-        // Any entity will do: no check reads it, and a source with unknown values is never served.
+        // A placeholder: no check reads it, and a source with unknown values is never served.
         Node::Unknown => Ok(Entity::Url),
         Node::Unsupported(tag) => Err(registry::unsupported_tag(tag)),
         other => Err(unexpected("string", other)),

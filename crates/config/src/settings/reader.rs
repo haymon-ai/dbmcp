@@ -47,7 +47,6 @@ impl InputError {
 pub(crate) struct Settings {
     values: HashMap<&'static str, Value>,
     sources: HashMap<&'static str, Source>,
-    /// The settings whose value is [`Node::Unknown`].
     unknown: HashSet<&'static str>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(SourceId, Settings)>,
@@ -93,13 +92,7 @@ impl Settings {
         errors: &mut Vec<InputError>,
     ) {
         for (raw, source, eligible) in candidates {
-            if matches!(
-                raw,
-                Raw::Node {
-                    node: Node::Unknown,
-                    ..
-                }
-            ) {
+            if matches!(raw, Raw::Node { node, .. } if *node == Node::Unknown) {
                 self.unknown.insert(path);
             }
             match kind.check(raw, home) {

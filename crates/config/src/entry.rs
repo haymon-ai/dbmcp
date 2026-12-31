@@ -121,16 +121,16 @@ impl Entries {
         Err(problems.iter().map(|problem| problem.error.problem()).collect())
     }
 
-    /// Checks `entry` as [`check`](Self::check) does, but for any machine that may serve it.
+    /// Checks `entry` as [`check`](Self::check) does, but for any machine.
     ///
     /// It reads no environment variable, file, home directory or `PGHOSTADDR`,
     /// so what passes can still fail [`check`](Self::check) where it is served.
     /// A value that reads a `${}` variable is unknown: only what no value could
-    /// make valid is a problem. `DBMCP_*` variables are unset, as in [`check`](Self::check).
+    /// make valid is a problem. `DBMCP_*` variables are unset in both.
     ///
     /// # Errors
     ///
-    /// Returns the problems if no machine could accept the entry; each path is the one inside the entry.
+    /// Returns each problem that every machine finds; its path is the one inside the entry.
     pub fn check_portable(
         id: &str,
         entry: &Value,
@@ -198,17 +198,13 @@ fn undecided(problem: &Diagnostic, resolver: &Resolver<'_>) -> bool {
     if matches!(problem.error, ConfigError::PrivacyRuleCatalog { .. }) && rules::catalogs_clash(resolver.rules()) {
         return false;
     }
-    // These ask only whether the involved settings are set, and an unknown one is involved
-    // only when every value sets it.
-    let by_presence = matches!(
-        problem.error,
-        ConfigError::SshSqliteUnsupported
-            | ConfigError::MissingSshHost
-            | ConfigError::MissingSshUser
-            | ConfigError::MissingSshAuth
-            | ConfigError::SshKeyPassphraseWithoutKey
-    );
-    problem.missing.iter().any(unknown) || !by_presence && problem.involved.iter().any(|(setting, _)| unknown(setting))
+    // Whether a setting is missing does not depend on the values of the involved ones.
+    if !problem.missing.is_empty() {
+        return problem.missing.iter().any(unknown);
+    }
+    // An unknown `ssh.host` is still set, and an unknown backend is never taken for sqlite.
+    !matches!(problem.error, ConfigError::SshSqliteUnsupported)
+        && problem.involved.iter().any(|(setting, _)| unknown(setting))
 }
 
 /// Names each secret that is one reference to an unset variable.

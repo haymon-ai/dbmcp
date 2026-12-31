@@ -1,4 +1,4 @@
-//! The rules on the files a source reads; [`files`] reads the file system, [`unnamed`] does not.
+//! The rules on the files a source reads.
 
 use std::path::Path;
 
@@ -7,7 +7,6 @@ use dbmcp_types::Source;
 use crate::error::{ConfigError, Diagnostic};
 use crate::registry::{self, Setting};
 
-/// Checks that each file `source` reads exists.
 pub(crate) fn files(source: &Source) -> Vec<Diagnostic> {
     missing(source, |setting, path| {
         if setting == registry::SSH_KEY {
@@ -24,23 +23,29 @@ pub(crate) fn unnamed(source: &Source) -> Vec<Diagnostic> {
 }
 
 fn missing(source: &Source, exists: impl Fn(Setting, &Path) -> bool) -> Vec<Diagnostic> {
-    let mut read = Vec::new();
-    let database = &source.database;
-    if database.ssl {
-        for (setting, path) in [
-            (registry::DB_SSL_CA, &database.ssl_ca),
-            (registry::DB_SSL_CERT, &database.ssl_cert),
-            (registry::DB_SSL_KEY, &database.ssl_key),
-        ] {
-            read.extend(path.as_ref().map(|path| (setting, Path::new(path))));
-        }
-    }
-    let key = source.ssh.as_ref().and_then(|ssh| ssh.key.as_ref());
-    read.extend(key.map(|key| (registry::SSH_KEY, key.as_path())));
-    read.into_iter()
-        .filter(|(setting, path)| !exists(*setting, path))
-        .map(|(setting, _)| Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]))
-        .collect()
+    let tls = source.database.ssl.then_some(&source.database);
+    [
+        (
+            registry::DB_SSL_CA,
+            tls.and_then(|tls| tls.ssl_ca.as_deref()).map(Path::new),
+        ),
+        (
+            registry::DB_SSL_CERT,
+            tls.and_then(|tls| tls.ssl_cert.as_deref()).map(Path::new),
+        ),
+        (
+            registry::DB_SSL_KEY,
+            tls.and_then(|tls| tls.ssl_key.as_deref()).map(Path::new),
+        ),
+        (
+            registry::SSH_KEY,
+            source.ssh.as_ref().and_then(|ssh| ssh.key.as_deref()),
+        ),
+    ]
+    .into_iter()
+    .filter(|(setting, path)| path.is_some_and(|path| !exists(*setting, path)))
+    .map(|(setting, _)| Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]))
+    .collect()
 }
 
 #[cfg(test)]
