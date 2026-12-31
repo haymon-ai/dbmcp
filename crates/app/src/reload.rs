@@ -682,6 +682,7 @@ pub(crate) mod tests {
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
             let fleet = Fleet::start(
                 None,
+                watch::Sender::new(Arc::new(loaded.entries)),
                 configured,
                 loaded.broken,
                 Arc::clone(&process),
@@ -728,7 +729,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_reload_leaves_the_sources_of_a_catalog_alone_and_names_the_broken() {
         use crate::catalog::Setup;
-        use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
+        use crate::follower::tests::{Fake, broken, feed, name, sqlite as listed};
 
         let dir = tempfile::tempdir().expect("temp dir");
         let file = dir.path().join("dbmcp.yaml");
@@ -747,10 +748,11 @@ pub(crate) mod tests {
         let process = Arc::new(Process::new([]).expect("process builds"));
         let metrics = Metrics::default();
         let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
-        let mut feed = feed(fake.clone(), Setup::FirstCall);
-        feed.entries = loaded.entries;
+        let entries = watch::Sender::new(Arc::new(loaded.entries));
+        let mut live = entries.subscribe();
         let fleet = Fleet::start(
-            Some(feed),
+            Some(feed(fake.clone(), Setup::FirstCall)),
+            entries,
             &[],
             Vec::new(),
             Arc::clone(&process),
@@ -774,6 +776,7 @@ pub(crate) mod tests {
             ["old", "new"],
             "the catalog is read again with the new variables"
         );
+        assert_eq!(name(&live.borrow_and_update()).as_deref(), Some("new"));
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
             broken: vec!["two".to_owned()],
@@ -785,6 +788,7 @@ pub(crate) mod tests {
         reloader.fleet_mut().step().await;
         assert_eq!(fake.names(), ["old", "new", "new"], "a broken source is checked again");
         assert!(!reloader.fleet_mut().degraded(), "the source recovered");
+        assert!(!live.has_changed().expect("open"), "the entries stayed the same");
 
         fake.asked();
         std::fs::write(&file, "# edited\ntransport: http\n").expect("edit config");
@@ -792,6 +796,7 @@ pub(crate) mod tests {
         reloader.fleet_mut().step().await;
         assert_eq!(fake.names(), ["old", "new", "new"], "no entry depends on the change");
         assert_eq!(fake.asked(), [1], "only the changes are read");
+        assert!(!live.has_changed().expect("open"), "no entry depends on the change");
 
         std::fs::write(&env, "NAME=newer\n").expect("edit env file");
         reloader.reload().await.expect("reload applies");
@@ -802,6 +807,7 @@ pub(crate) mod tests {
             ["old", "new", "new", "newer"],
             "a reload without news keeps the read that is due"
         );
+        assert_eq!(name(&live.borrow_and_update()).as_deref(), Some("newer"));
 
         std::fs::write(&file, "transport: http\nprivacy:\n  model: /nonexistent/ner\n").expect("edit config");
         let refused = reloader.reload().await.expect_err("a restart could not load it either");
@@ -816,6 +822,7 @@ pub(crate) mod tests {
         std::fs::write(&file, "transport: http\nprivacy:\n  model: other\n").expect("edit config");
         let refused = reloader.reload().await.expect_err("the model loads only at the start");
         assert_eq!(refused.pending_restart(), Some(&["privacy.model".to_owned()][..]));
+        assert!(!live.has_changed().expect("open"), "a refused reload sends nothing");
     }
 
     /// Adds `storage`, as after a start that applied its documents.

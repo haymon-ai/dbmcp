@@ -21,7 +21,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbmcp_config::{Broken, LoadOptions};
+use dbmcp_config::{Broken, Entries, LoadOptions};
 use dbmcp_mcp::Server;
 use dbmcp_telemetry::{ExitReason, Telemetry};
 use dbmcp_types::{Config, Transport};
@@ -98,6 +98,8 @@ async fn serve(app: &mut App, start: Start, seed: Seed) -> Result<(), ErrorKind>
 /// What the start load read for [`build`] alone; it never reaches the [`Reloader`].
 pub(crate) struct Seed {
     pub(crate) feed: Option<Feed>,
+    /// What every [`ExtensionInit::entries`](crate::ExtensionInit::entries) follows.
+    pub(crate) entries: watch::Sender<Arc<Entries>>,
     pub(crate) broken: Vec<Broken>,
     pub(crate) spare: Spare,
     /// Closed once no extension holds an [`Announcer`](crate::Announcer).
@@ -117,6 +119,7 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
 
     let Seed {
         feed,
+        entries,
         broken,
         spare,
         tool_changes,
@@ -143,6 +146,7 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     }
     let built = Fleet::start(
         feed,
+        entries,
         &config.sources,
         broken,
         Arc::clone(&process),
@@ -792,6 +796,7 @@ mod tests {
         fn for_test() -> Self {
             Self {
                 feed: None,
+                entries: crate::follower::tests::served(),
                 broken: Vec::new(),
                 spare: Spare::None,
                 tool_changes: tokio::sync::watch::Sender::new(()).subscribe(),
@@ -1749,6 +1754,7 @@ mod tests {
             let server = Server::new(Implementation::new("test", "0"), observer(metrics.clone()), Vec::new());
             let fleet = Fleet::start(
                 None,
+                crate::follower::tests::served(),
                 &config.sources,
                 Vec::new(),
                 Arc::clone(&process),
@@ -1784,6 +1790,7 @@ mod tests {
             let feed = feed(fake.clone(), Setup::Start);
             let fleet = Fleet::start(
                 Some(feed),
+                crate::follower::tests::served(),
                 &[],
                 Vec::new(),
                 Arc::clone(&process),
@@ -2519,11 +2526,15 @@ mod tests {
             }
         }
 
-        async fn start(mut app: App) -> Serving {
+        async fn start(app: App) -> Serving {
             let yaml = "hotreload: false\ntransport: http\nhttp:\n  port: 0\n\
                         database:\n  backend: sqlite\n  name: ':memory:'\n";
             let mut options = LoadOptions::default();
             options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+            start_with(app, options).await
+        }
+
+        pub(super) async fn start_with(mut app: App, options: LoadOptions) -> Serving {
             let init = app.load(options, None).await.expect("the config loads");
             let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
             let Ok(serving) = build(&app, start, seed, contributions).await else {
@@ -2700,6 +2711,55 @@ mod tests {
                 let client = Client::connect(serving.reloader.server().clone()).await;
                 assert_eq!(client.advertised, advertised, "{case}");
             }
+        }
+    }
+
+    mod entries {
+        use std::sync::{Arc, OnceLock};
+
+        use dbmcp_config::{Entries, LoadOptions};
+        use tokio::sync::watch;
+
+        use super::announcements::start_with;
+        use crate::follower::tests::name;
+        use crate::reload::tests::reloading;
+        use crate::{App, Extension, ExtensionInit, Hub};
+
+        #[derive(Debug, Default)]
+        struct Keeper(Arc<OnceLock<watch::Receiver<Arc<Entries>>>>);
+
+        impl Extension for Keeper {
+            type Config = ();
+
+            async fn init(&mut self, init: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
+                self.0.set(init.entries).expect("init runs once");
+                Ok(())
+            }
+        }
+
+        #[tokio::test]
+        async fn an_extension_sees_the_entries_of_each_applied_hotreload() {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let file = dir.path().join("dbmcp.yaml");
+            let yaml = "transport: http\nhttp:\n  port: 0\ndatabase:\n  backend: sqlite\n  name: ':memory:'\n";
+            std::fs::write(&file, yaml).expect("write config");
+            let env = dir.path().join(".env");
+            std::fs::write(&env, "NAME=old\n").expect("write env file");
+            let mut options = LoadOptions::default();
+            options.config_files = vec![file];
+            options.env_files = vec![env.clone()];
+            let kept = Arc::default();
+            let app = App::new("dbmcp", "0.0.0").extension(Keeper(Arc::clone(&kept)));
+            let mut serving = start_with(app, options).await;
+            let mut entries = kept.get().expect("init ran").clone();
+            assert_eq!(name(&entries.borrow_and_update()).as_deref(), Some("old"));
+
+            std::fs::write(&env, "NAME=new\n").expect("edit env file");
+            reloading(&mut serving.reloader);
+            serving.reloader.advance(None).await;
+
+            assert!(entries.has_changed().expect("the app holds the sender"));
+            assert_eq!(name(&entries.borrow_and_update()).as_deref(), Some("new"));
         }
     }
 }

@@ -25,7 +25,6 @@ const INTERVAL: Duration = Duration::from_secs(1);
 pub(crate) struct Feed {
     pub(crate) catalog: Arc<dyn Catalog>,
     pub(crate) setup: Setup,
-    pub(crate) entries: Entries,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,11 +56,12 @@ impl Follower {
     /// `server` must hold no sources yet.
     pub(crate) async fn start(
         feed: Feed,
+        entries: Arc<Entries>,
         process: Arc<Process>,
         server: Server,
         metrics: Metrics,
     ) -> Result<Self, ErrorKind> {
-        let (reloaded, entries) = watch::channel(Arc::new(feed.entries));
+        let (reloaded, entries) = watch::channel(entries);
         let mut follower = Self {
             catalog: feed.catalog,
             entries,
@@ -264,9 +264,7 @@ pub(crate) mod tests {
 
     impl Catalog for Fake {
         fn snapshot<'a>(&'a self, entries: &'a Entries) -> BoxFuture<'a, Result<Snapshot, String>> {
-            let entry = serde_json::json!({ "database": { "backend": "sqlite", "name": "${NAME}" } });
-            if let Ok((source, _)) = entries.check("env", &entry, &BTreeMap::new()) {
-                let name = source.database.name.expect("set");
+            if let Some(name) = name(entries) {
                 self.0.names.lock().expect("names lock").push(name);
             }
             let all = self.0.all.lock().expect("all lock").clone();
@@ -293,11 +291,25 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn entries() -> Arc<Entries> {
+        Arc::new(load(&LoadOptions::default()).expect("defaults load").entries)
+    }
+
+    pub(crate) fn served() -> watch::Sender<Arc<Entries>> {
+        watch::Sender::new(entries())
+    }
+
+    /// `${NAME}` as `entries` resolve it; `None` if the entry is invalid.
+    pub(crate) fn name(entries: &Entries) -> Option<String> {
+        let entry = serde_json::json!({ "database": { "backend": "sqlite", "name": "${NAME}" } });
+        let (source, _) = entries.check("env", &entry, &BTreeMap::new()).ok()?;
+        source.database.name
+    }
+
     pub(crate) fn feed(catalog: Fake, setup: Setup) -> Feed {
         Feed {
             catalog: Arc::new(catalog),
             setup,
-            entries: load(&LoadOptions::default()).expect("defaults load").entries,
         }
     }
 
@@ -363,7 +375,8 @@ pub(crate) mod tests {
                 Vec::new(),
             ));
             let process = Arc::new(Process::new([]).expect("process builds"));
-            let follower = Follower::start(feed(fake.clone(), setup), process, server.clone(), metrics).await?;
+            let follower =
+                Follower::start(feed(fake.clone(), setup), entries(), process, server.clone(), metrics).await?;
             let mounted = server.clone();
             let router = crate::http::router(move || mounted.clone(), &http_config(0), &CancellationToken::new());
             Ok(Self {
@@ -679,7 +692,14 @@ pub(crate) mod tests {
         let process = Arc::new(Process::new([]).expect("process builds"));
         let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
 
-        let started = Follower::start(feed(fake.clone(), Setup::Start), process, server, Metrics::default()).await;
+        let started = Follower::start(
+            feed(fake.clone(), Setup::Start),
+            entries(),
+            process,
+            server,
+            Metrics::default(),
+        )
+        .await;
 
         let error = started.err().expect("the start fails");
         assert!(

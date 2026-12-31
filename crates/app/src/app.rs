@@ -339,6 +339,12 @@ impl App {
             return Err(refused("invalid settings", unkept));
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
+        let spare = Spare::new(
+            loaded.entries.model(),
+            self.catalog.is_some(),
+            !loaded.broken.is_empty(),
+        );
+        let entries = watch::Sender::new(Arc::new(loaded.entries));
         let reloads = watch::Sender::new(None);
         let (announcer, tool_changes) = Announcer::new();
         let init = || ExtensionInit {
@@ -346,7 +352,7 @@ impl App {
             global: live.borrow().clone(),
             live: live.subscribe(),
             drafts: drafts.clone(),
-            entries: loaded.entries.clone(),
+            entries: entries.subscribe(),
             announcer: announcer.clone(),
         };
         let mut hub = Hub::default();
@@ -363,17 +369,13 @@ impl App {
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
         let seed = Seed {
-            spare: Spare::new(
-                loaded.entries.model(),
-                self.catalog.is_some(),
-                !loaded.broken.is_empty(),
-            ),
+            spare,
             broken: loaded.broken,
             feed: self.catalog.take().map(|Attached(catalog)| Feed {
                 catalog,
                 setup: Setup::FirstCall,
-                entries: loaded.entries,
             }),
+            entries,
             tool_changes,
         };
         let start = Start {
