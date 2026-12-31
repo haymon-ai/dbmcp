@@ -93,11 +93,11 @@ pub enum SqlError {
     #[error("Query blocked: this PRAGMA is not allowed")]
     PragmaBlocked,
 
-    /// `ATTACH` / `DETACH` blocked: `ATTACH` opens any file the process can reach.
+    /// `ATTACH` / `DETACH` blocked.
     #[error("Query blocked: ATTACH and DETACH are not allowed")]
     AttachBlocked,
 
-    /// `VACUUM INTO` blocked: it writes a copy of the database to any file the process can write.
+    /// `VACUUM INTO` blocked.
     #[error("Query blocked: VACUUM INTO is not allowed")]
     VacuumIntoBlocked,
 

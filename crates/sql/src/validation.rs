@@ -42,7 +42,7 @@ pub enum StatementKind {
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
 /// 8. On `SQLite`, a `PRAGMA` only in a listed read form, and no Tcl variable
-///    with a `(…)` or `::` part (`$a(…)`, `@a::b`), which the tokenizer splits otherwise
+///    with a `(…)` or `::` part (`$a(…)`, `@a::b`)
 /// 9. On `SQLite` / `PostgreSQL`, no NUL byte; on `PostgreSQL`, no `U&"…"` identifier
 ///
 /// # Errors
@@ -216,22 +216,17 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
     }
 }
 
-/// Validates SQL for the write tool, rejecting `USE`, `ATTACH`, `DETACH`, `VACUUM INTO` and NUL bytes.
+/// Validates SQL for the write tool, rejecting NUL bytes, `USE` (`MySQL` /
+/// `MariaDB`: it changes a pooled connection's database) and `ATTACH`,
+/// `DETACH` and `VACUUM INTO` (`SQLite`: they open or write any file).
 ///
-/// On `PostgreSQL`, only a NUL byte is rejected.
-///
-/// `USE` would change the database of a pooled connection for later
-/// queries. `SQLite`'s `ATTACH` opens any file the process can reach, and
-/// its `VACUUM INTO` writes a copy of the database to any file the process
-/// can write.
 /// The SQL is not parsed, so the database reports its own error for
 /// syntax the parser does not know (e.g. `MySQL` routine bodies, `DO`).
 /// Instead the tokens, executable comments (`/*! … */`, `/*M! … */`)
-/// expanded, are split at `;` and any part starting with a refused keyword
-/// is refused; the server refuses `USE` inside stored programs anyway. Only
-/// `MySQL` and `MariaDB` have `USE`, only `SQLite` has `ATTACH` and
-/// `VACUUM INTO`. Comments, characters and `SQLite` variables the server
-/// reads otherwise are rejected first, so they cannot hide a refused statement.
+/// expanded, are split at `;` and each part's first keyword is checked; the
+/// server refuses `USE` inside stored programs anyway. Comments, characters
+/// and `SQLite` variables the server reads otherwise are rejected first, so
+/// they cannot hide a refused statement.
 ///
 /// # Errors
 ///
@@ -244,39 +239,34 @@ pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     if has_nul(sql, dialect) {
         return Err(SqlError::UnreadableCharacter);
     }
-    let parse_error = |e: TokenizerError| SqlError::Parse(format!("SQL parse error: {e}"));
-    let any_starts_with = |tokens: &[Token], keywords: &[Keyword]| {
-        tokens
-            .split(|token| *token == Token::SemiColon)
-            .any(|statement| starts_with(statement, keywords))
-    };
-    match dialect {
-        Dialect::Postgres => Ok(()),
-        Dialect::Sqlite => {
-            let tokens = dialect.tokenize(sql).map_err(parse_error)?;
-            if tokens.iter().any(is_sqlite_space) || has_tcl_variable(&tokens) {
-                return Err(SqlError::UnreadableCharacter);
-            }
-            if any_starts_with(&tokens, &[Keyword::ATTACH, Keyword::DETACH]) {
-                return Err(SqlError::AttachBlocked);
-            }
-            if tokens.split(|token| *token == Token::SemiColon).any(is_vacuum_into) {
-                return Err(SqlError::VacuumIntoBlocked);
-            }
-            Ok(())
-        }
-        Dialect::Mysql | Dialect::Mariadb => {
-            let tokens = dialect.tokenize(sql).map_err(parse_error)?;
-            let tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
-            if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
-                return Err(SqlError::UnreadableCharacter);
-            }
-            if any_starts_with(&tokens, &[Keyword::USE]) {
-                return Err(SqlError::UseBlocked);
-            }
-            Ok(())
-        }
+    if dialect == Dialect::Postgres {
+        return Ok(());
     }
+    let parse_error = |e: TokenizerError| SqlError::Parse(format!("SQL parse error: {e}"));
+    let mut tokens = dialect.tokenize(sql).map_err(parse_error)?;
+    if has_hints(dialect) {
+        tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
+    }
+    let statements = || tokens.split(|token| *token == Token::SemiColon);
+    if dialect == Dialect::Sqlite {
+        if tokens.iter().any(is_sqlite_space) || has_tcl_variable(&tokens) {
+            return Err(SqlError::UnreadableCharacter);
+        }
+        if statements().any(|statement| starts_with(statement, &[Keyword::ATTACH, Keyword::DETACH])) {
+            return Err(SqlError::AttachBlocked);
+        }
+        if statements().any(is_vacuum_into) {
+            return Err(SqlError::VacuumIntoBlocked);
+        }
+        return Ok(());
+    }
+    if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
+        return Err(SqlError::UnreadableCharacter);
+    }
+    if statements().any(|statement| starts_with(statement, &[Keyword::USE])) {
+        return Err(SqlError::UseBlocked);
+    }
+    Ok(())
 }
 
 /// Reports, per `;`-separated statement, whether it is an `INSERT`, `REPLACE`
@@ -335,16 +325,14 @@ fn starts_with(statement: &[Token], keywords: &[Keyword]) -> bool {
     )
 }
 
-/// Reports whether `token` is a word holding a character `SQLite` reads as a space.
-///
-/// `SQLite` skips U+FEFF and sqlx trims Unicode spaces off the SQL, but the
-/// tokenizer reads both as letters, which hides the keyword after them.
+/// Reports whether `token` is an unquoted word holding U+FEFF or a Unicode
+/// space, which `SQLite` / sqlx skip but the tokenizer reads as letters.
 fn is_sqlite_space(token: &Token) -> bool {
     let space = |c: char| c == '\u{feff}' || c.is_whitespace();
     matches!(token, Token::Word(word) if word.quote_style.is_none() && word.value.contains(space))
 }
 
-/// Reports whether `statement` is a `VACUUM` with `INTO`, which writes a copy of the database to a file.
+/// Reports whether `statement` is a `VACUUM` with `INTO`.
 fn is_vacuum_into(statement: &[Token]) -> bool {
     starts_with(statement, &[Keyword::VACUUM])
         && statement.iter().any(
@@ -354,11 +342,8 @@ fn is_vacuum_into(statement: &[Token]) -> bool {
 
 /// Reports whether `tokens` hold a `SQLite` Tcl variable with a `(…)` or `::` part.
 ///
-/// `SQLite` reads `$`, `@`, `:` or `#` and a name as one variable, and a
-/// `(` after the name continues it up to the next `)` or space, quotes
-/// included; `::` joins further name parts. The tokenizer ends the variable
-/// at either, so a quote inside `(…)` starts a string that can hide the next
-/// statement. No parameter is bound, so such a variable is always `NULL`.
+/// `SQLite` continues such a variable through `(…)`, quotes included, and
+/// `::`; the tokenizer stops there, so a quote inside can hide the next statement.
 fn has_tcl_variable(tokens: &[Token]) -> bool {
     (0..tokens.len()).any(|start| {
         let rest = match &tokens[start..] {

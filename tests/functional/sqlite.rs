@@ -208,7 +208,8 @@ async fn read_and_explain_refuse_tcl_variables() {
 #[tokio::test]
 async fn write_refuses_vacuum_into() {
     let source = source(false);
-    let path = std::env::temp_dir().join(format!("dbmcp-vacuum-{}.db", std::process::id()));
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("copy.db");
     let sql = format!("VACUUM INTO '{}'", path.display());
     let err = try_write(&source, &sql).await.expect_err("write refuses");
     assert_eq!(err.to_string(), SqlError::VacuumIntoBlocked.to_string());
