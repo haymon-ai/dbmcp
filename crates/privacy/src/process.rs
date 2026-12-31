@@ -6,8 +6,8 @@ use std::sync::Arc;
 use dbmcp_types::privacy;
 use secrecy::{ExposeSecret as _, SecretBox};
 
-use crate::RedactorInitError;
 use crate::redact::ner_model;
+use crate::{NerError, RedactorInitError};
 
 /// The random `hash` key and loaded NER models, shared by every redactor built from it.
 #[derive(Debug)]
@@ -35,6 +35,18 @@ impl Process {
         Ok(Self { key, models })
     }
 
+    /// Checks the files of each NER model path `configs` run, without loading one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NerError::Load`] naming the first file a model lacks.
+    pub fn check<'a>(configs: impl IntoIterator<Item = &'a privacy::Config>) -> Result<(), NerError> {
+        configs
+            .into_iter()
+            .filter_map(ner_model)
+            .try_for_each(dbmcp_ner::Model::check)
+    }
+
     /// Whether this process loaded the NER model `config` runs, if it runs one.
     #[must_use]
     pub fn loaded(&self, config: &privacy::Config) -> bool {
@@ -58,4 +70,25 @@ fn random_key() -> Result<SecretBox<[u8; privacy::Config::MIN_KEY_BYTES]>, Redac
     let mut key = Box::new([0u8; privacy::Config::MIN_KEY_BYTES]);
     getrandom::fill(key.as_mut_slice()).map_err(RedactorInitError::Rng)?;
     Ok(SecretBox::new(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_check_asks_only_for_the_models_a_config_runs() {
+        let missing = |mode| privacy::Config {
+            mode,
+            model: Some("/nonexistent/ner".into()),
+            ..privacy::Config::default()
+        };
+
+        let err = Process::check([&missing(privacy::Mode::Full)]).expect_err("the full mode runs it");
+        assert!(
+            matches!(&err, NerError::Load(msg) if msg.starts_with("config.json: ")),
+            "{err}"
+        );
+        Process::check([&missing(privacy::Mode::None)]).expect("no mode but full runs a model");
+    }
 }

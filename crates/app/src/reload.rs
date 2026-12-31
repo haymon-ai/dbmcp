@@ -782,7 +782,17 @@ pub(crate) mod tests {
         };
         assert_eq!(*reloader.reloads().borrow(), Some(applied));
 
-        std::fs::write(&file, "transport: http\nprivacy:\n  model: other.onnx\n").expect("edit config");
+        std::fs::write(&file, "transport: http\nprivacy:\n  model: /nonexistent/ner\n").expect("edit config");
+        let refused = reloader.reload().await.expect_err("a restart could not load it either");
+        assert!(
+            matches!(refused, Refused::Check(CheckError::Model { .. })),
+            "{refused:?}"
+        );
+
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).expect("model dir");
+        crate::check::model_files(&other);
+        std::fs::write(&file, "transport: http\nprivacy:\n  model: other\n").expect("edit config");
         let refused = reloader.reload().await.expect_err("the model loads only at the start");
         assert_eq!(refused.pending_restart(), Some(&["privacy.model".to_owned()][..]));
     }
@@ -855,6 +865,7 @@ pub(crate) mod tests {
         let mut live = fixture.reloader.start.live.subscribe();
         let model = fixture.dir.path().join("ner");
         std::fs::create_dir(&model).expect("model dir");
+        crate::check::model_files(&model);
         let needs_model = format!(
             "privacy:\n  mode: full\n  model: {}\n{}",
             model.display(),
@@ -1173,6 +1184,7 @@ pub(crate) mod tests {
         let mut fixture = Fixture::start(&sqlite(&["sales"])).await;
         let model = fixture.dir.path().join("ner");
         std::fs::create_dir(&model).expect("model dir");
+        crate::check::model_files(&model);
         let needs_model = format!(
             "privacy:\n  mode: full\n  model: {}\n{}",
             model.display(),

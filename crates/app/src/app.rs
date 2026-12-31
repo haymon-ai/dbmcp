@@ -148,8 +148,9 @@ impl App {
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
     /// extension's [`Configuration::validate`](crate::Configuration::validate).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
-    /// so a start can still fail on those. A non-loopback bind is refused unless
-    /// an extension's sections authenticate.
+    /// so a start can still fail on those; a model whose files are missing is
+    /// refused. A non-loopback bind is refused unless an extension's sections
+    /// authenticate.
     ///
     /// Warnings are returned in [`Loaded::warnings`], not logged. A [`catalog`](App::catalog) is not read.
     ///
@@ -636,7 +637,16 @@ mod tests {
     async fn an_entry_can_be_checked_without_serving_or_reading_the_catalog() {
         let app = app().catalog(crate::follower::tests::Fake::default(), Setup::FirstCall);
         let mut options = LoadOptions::default();
-        options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: ner.onnx\n")];
+        options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: /nonexistent/ner\n")];
+        let error = app
+            .entries(options.clone())
+            .await
+            .expect_err("a catalog's sources need the model");
+        assert!(matches!(error, CheckError::Model { .. }), "{error:?}");
+
+        let model = model_files();
+        let yaml = format!("privacy:\n  model: '{}'\n", model.path().display());
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
 
         let entries = app.entries(options.clone()).await.expect("the config is valid");
         let checked = |entry| entries.check("crm", &entry, &std::collections::BTreeMap::new());
@@ -649,6 +659,29 @@ mod tests {
         options.documents = vec![Document::new("dbmcp.yaml", SQLITE)];
         let error = app.entries(options).await.expect_err("sources belong in the catalog");
         assert!(error.to_string().contains("database.backend"), "{error}");
+    }
+
+    fn model_files() -> TempDir {
+        let dir = TempDir::new().expect("temp dir");
+        crate::check::model_files(dir.path());
+        dir
+    }
+
+    const MISSING_MODEL: &str = "privacy:\n  model: /nonexistent/ner\n";
+
+    #[test]
+    fn a_check_refuses_a_model_the_start_would_load_whose_files_are_missing() {
+        let error = checked(&app(), MISSING_MODEL).expect_err("the full mode loads it");
+        assert!(
+            error
+                .to_string()
+                .starts_with("privacy.model: NER model load failed: config.json: "),
+            "{error}"
+        );
+
+        checked(&app(), "privacy:\n  mode: none\n  model: /nonexistent/ner\n").expect("no model is loaded");
+        let model = model_files();
+        checked(&app(), &format!("privacy:\n  model: '{}'\n", model.path().display())).expect("every file is there");
     }
 
     #[derive(Debug)]

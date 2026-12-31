@@ -2,10 +2,13 @@
 
 use std::fmt;
 use std::io::Write as _;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_policy::Process;
+use dbmcp_types::privacy;
 
 use crate::extension::Checker;
 use crate::reload::blocking;
@@ -33,6 +36,15 @@ pub enum CheckError {
         /// What the loader warned about.
         warnings: Vec<String>,
     },
+
+    /// A privacy model the start would load lacks a file.
+    #[error("privacy.model: {reason}")]
+    Model {
+        /// Which file, and why; names no path.
+        reason: String,
+        /// What the loader warned about.
+        warnings: Vec<String>,
+    },
 }
 
 impl CheckError {
@@ -42,7 +54,7 @@ impl CheckError {
         match self {
             Self::Storage(_) => &[],
             Self::Load(error) => &error.warnings,
-            Self::Sections { warnings, .. } => warnings,
+            Self::Sections { warnings, .. } | Self::Model { warnings, .. } => warnings,
         }
     }
 }
@@ -78,7 +90,8 @@ impl Drafts {
     ///
     /// Reads the config and env files again. Unlike a start or a hotreload, it
     /// refuses an invalid source. A non-loopback bind is refused unless an
-    /// extension's sections in `documents` authenticate. It does not ask
+    /// extension's sections in `documents` authenticate, and so is a privacy
+    /// model whose files are missing. It does not ask
     /// [`Extension::reconfigure`](crate::Extension::reconfigure), nor tell which
     /// changes need a restart.
     ///
@@ -116,9 +129,10 @@ impl Drafts {
         blocking(move || inputs.read(documents, isolates)).await
     }
 
-    /// Refuses a loaded config that the extensions' sections or an exposed bind rule out.
+    /// Refuses a loaded config that the extensions' sections, an exposed bind or a missing model rule out.
     ///
-    /// At a `start` it also refuses a config with no valid source.
+    /// At a `start` it also refuses a config with no valid source, and leaves a
+    /// model to the start's load, whose failure telemetry counts.
     pub(crate) fn judge(&self, loaded: &mut Loaded, sections: &Sections, start: bool) -> Result<(), CheckError> {
         let mut problems = Vec::new();
         if start && loaded.config.sources.is_empty() {
@@ -137,10 +151,32 @@ impl Drafts {
                 warnings: std::mem::take(&mut loaded.warnings),
             });
         }
-        match loaded.unauthenticated.take() {
-            Some(refusal) if !authenticated => Err(refusal.into()),
-            _ => Ok(()),
+        if let Some(refusal) = loaded.unauthenticated.take()
+            && !authenticated
+        {
+            return Err(refusal.into());
         }
+        if start {
+            return Ok(());
+        }
+        // A catalog's sources need the start's model; without a catalog it is only a spare.
+        let spare = privacy::Config {
+            model: loaded
+                .entries
+                .model()
+                .filter(|_| self.0.options.catalog)
+                .map(Path::to_path_buf),
+            ..privacy::Config::default()
+        };
+        let configs = loaded
+            .config
+            .sources
+            .iter()
+            .filter_map(|source| source.privacy.as_ref());
+        Process::check(configs.chain([&spare])).map_err(|error| CheckError::Model {
+            reason: error.to_string(),
+            warnings: std::mem::take(&mut loaded.warnings),
+        })
     }
 }
 
@@ -177,5 +213,13 @@ pub(crate) fn report(checked: &Result<(Loaded, Sections), CheckError>) -> ExitCo
             let _ = writeln!(stderr, "{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Writes every file a model check looks for into `dir`, each empty.
+#[cfg(test)]
+pub(crate) fn model_files(dir: &Path) {
+    for name in ["config.json", "tokenizer.json", "model.onnx"] {
+        std::fs::write(dir.join(name), "").expect("write model file");
     }
 }

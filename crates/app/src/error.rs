@@ -88,6 +88,9 @@ impl From<CheckError> for ErrorKind {
                 problems,
                 warnings,
             },
+            CheckError::Model { reason, .. } => {
+                Self::Source(SourceError::Privacy(dbmcp_policy::RedactorInitError::Ner(reason)))
+            }
         }
     }
 }

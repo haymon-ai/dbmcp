@@ -70,7 +70,7 @@ the config is valid
 
 Load warnings, such as an unset `${VAR}`, go to stderr as `warning: …` at any `log_level` and do not change the exit code.
 
-A check does not connect to a database, open an SSH tunnel, load the `privacy.model` files, or bind the HTTP port, so a start can still fail on those.
+A check does not connect to a database, open an SSH tunnel, load the `privacy.model`, or bind the HTTP port, so a start can still fail on those. It does refuse a `privacy.model` directory that a start would load and that lacks `config.json`, `tokenizer.json` or `model.onnx`.
 
 ## What your MCP client shows
 
