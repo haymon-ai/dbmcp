@@ -67,8 +67,6 @@ pub struct App {
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     pub(crate) extensions: Vec<Box<dyn Plugged>>,
 
-    guard_required: bool,
-
     pub(crate) status: watch::Sender<Status>,
 }
 
@@ -84,7 +82,6 @@ impl App {
             catalog: None,
             readiness: Readiness::default(),
             extensions: Vec::new(),
-            guard_required: false,
             status: watch::Sender::new(Status::STARTING),
         }
     }
@@ -129,15 +126,6 @@ impl App {
     /// Plugs in `extension`; call it once per extension.
     pub fn extension(mut self, extension: impl Extension) -> Self {
         self.extensions.push(extension::plug(extension));
-        self
-    }
-
-    /// Fails the start unless an extension guards tool calls.
-    ///
-    /// Without it, a config that leaves out the guarding extension's section
-    /// serves unguarded. [`App::check`] and drafts cannot tell: guards are read after `init`.
-    pub fn require_guard(mut self) -> Self {
-        self.guard_required = true;
         self
     }
 
@@ -378,10 +366,6 @@ impl App {
         {
             return Err(error.into());
         }
-        if self.guard_required && !contributions.guarded() {
-            let problem = "this build requires a call guard, which no extension provides with this config";
-            return Err(refused("extension", vec![problem.to_owned()]));
-        }
         let spare = self.catalog.is_some() || !loaded.broken.is_empty();
         let seed = Seed {
             model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
@@ -444,7 +428,6 @@ mod tests {
     use std::sync::Mutex;
 
     use dbmcp_config::{Configuration, Document};
-    use dbmcp_mcp::{Call, CallGuard, Check, Verdict};
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -1051,36 +1034,6 @@ mod tests {
         fn authenticates(&self) -> bool {
             self.on
         }
-    }
-
-    #[derive(Debug)]
-    struct Closed;
-
-    impl Extension for Closed {
-        type Config = ();
-
-        fn guard(&self) -> Option<Arc<dyn CallGuard>> {
-            Some(Arc::new(Self))
-        }
-    }
-
-    impl CallGuard for Closed {
-        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
-            Box::pin(std::future::ready(Verdict::NoOpinion))
-        }
-    }
-
-    #[test]
-    fn a_build_that_requires_a_guard_does_not_start_without_one() {
-        prepare(&mut app(), "").expect("no guard is required");
-        prepare(&mut app().extension(Closed).require_guard(), "").expect("a guard is plugged in");
-        let mut unguarded = app().extension(Greeter::default()).require_guard();
-        let error = prepare(&mut unguarded, "").expect_err("refused");
-
-        assert_eq!(
-            error.to_string(),
-            "extension: this build requires a call guard, which no extension provides with this config"
-        );
     }
 
     const EXPOSED: &str = "transport: http\nhttp:\n  host: 0.0.0.0\n";

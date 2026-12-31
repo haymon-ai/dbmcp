@@ -143,7 +143,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     ///
     /// Read once, after `init`. Once any extension returns a guard, a call runs
     /// only if at least one allows it and none denies it. `None` from all leaves
-    /// calls unguarded; see [`App::require_guard`](crate::App::require_guard).
+    /// calls unguarded; to forbid that, make the guard's section required.
     /// Announce a changed guard through [`ExtensionInit::announcer`].
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
         None
