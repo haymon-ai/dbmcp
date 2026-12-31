@@ -156,6 +156,8 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     // OS default once a client can talk to the server.
     let shutdown: Signal = Box::pin(dbmcp_shutdown::signal());
     let drain = CancellationToken::new();
+    // Until `Serving` owns the transport, a dropped future still tells it to end.
+    let dropped = drain.clone().drop_guard();
     let contributions = Arc::new(contributions);
     let (listening, listened) = oneshot::channel();
     let serving = transport(
@@ -179,6 +181,7 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
         return Err(Failed::built(error, config, telemetry));
     }
     reloader.fleet_mut().follow(drain.clone());
+    let drain = dropped.disarm();
     Ok(Serving {
         transport: Some(transport),
         drain,
@@ -512,6 +515,17 @@ impl Step {
         match self {
             Self::Up => Phase::Serving,
             Self::Draining(_) | Self::Closing(_) => Phase::Stopping,
+        }
+    }
+}
+
+/// The transport and the catalog follower are tasks of their own, so a dropped
+/// [`App::serve`] future would leave them serving.
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.drain.cancel();
+        if let Some(transport) = &self.transport {
+            transport.abort();
         }
     }
 }
@@ -1377,6 +1391,22 @@ mod tests {
             fake.asked();
             tokio::time::sleep(Duration::from_millis(1100)).await;
             assert!(fake.asked().is_empty(), "it is no longer asked");
+        }
+
+        #[tokio::test]
+        async fn a_drop_while_running_ends_the_transport_and_the_catalog() {
+            let (held, ended) = tokio::sync::oneshot::channel::<()>();
+            let transport = tokio::spawn(async move {
+                let _held = held;
+                std::future::pending::<Served>().await
+            });
+            let (live, _stop) = quiet(Some(transport)).await;
+            let drain = live.serving.drain.clone();
+
+            drop(live);
+
+            assert!(drain.is_cancelled(), "the catalog is told to stop");
+            assert!(ended.await.is_err(), "the transport task ended");
         }
 
         #[tokio::test(start_paused = true)]

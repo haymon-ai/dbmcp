@@ -246,6 +246,12 @@ impl App {
     /// blocking stdin read, so a stdio session a signal ended would otherwise hang until
     /// stdin closes.
     ///
+    /// A dropped future stops serving at once: no drain, no [`Extension`] close, no telemetry flush.
+    ///
+    /// A tracing subscriber the caller installed is kept. It must turn off the `rmcp`,
+    /// `sqlparser`, `sqlx::query` and `sqlx::postgres::notice` targets, which log user SQL,
+    /// values and client strings.
+    ///
     /// # Panics
     ///
     /// Panics outside a Tokio runtime.
