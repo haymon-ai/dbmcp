@@ -284,11 +284,11 @@ impl App {
         let Initialise {
             drafts,
             documents,
-            mut loaded,
+            loaded,
             sections,
             watched,
         } = init;
-        drafts.judge(&mut loaded, &sections, true)?;
+        let (loaded, sections) = drafts.judge(loaded, sections).await?;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Refused {
             class,

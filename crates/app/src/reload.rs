@@ -387,7 +387,7 @@ impl Reloader {
     /// made during it is seen at the next tick.
     async fn reload(&mut self) -> Result<Reloaded, Refused> {
         let documents = self.start.stored.documents().await.map_err(CheckError::Storage)?;
-        let checked = self.start.drafts.load(documents).await;
+        let checked = self.start.drafts.load(documents, Arc::clone(&self.process)).await;
         for warning in check::warnings(&checked) {
             warn!("{warning}");
         }

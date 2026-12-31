@@ -108,19 +108,36 @@ impl Drafts {
     /// Panics outside a Tokio runtime, or if an extension's
     /// [`Configuration::validate`](crate::Configuration::validate) does.
     pub async fn check(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
-        let (mut loaded, sections) = self.read(documents, false).await?;
-        self.judge(&mut loaded, &sections, false)?;
-        Ok((loaded, sections))
+        self.checked(documents, false, Stage::Check).await
     }
 
-    /// As [`Self::check`], but leaves invalid sources out, in [`Loaded::broken`].
+    /// As [`Self::check`], but leaves invalid sources out, in [`Loaded::broken`],
+    /// and checks no file of a model `process` already loaded.
     ///
     /// Unlike a start, it accepts a config whose every source is invalid: a
     /// running process keeps its extensions while the sources are fixed.
-    pub(crate) async fn load(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
-        let (mut loaded, sections) = self.read(documents, true).await?;
-        self.judge(&mut loaded, &sections, false)?;
-        Ok((loaded, sections))
+    pub(crate) async fn load(
+        &self,
+        documents: Vec<Document>,
+        process: Arc<Process>,
+    ) -> Result<(Loaded, Sections), CheckError> {
+        self.checked(documents, true, Stage::Reload(process)).await
+    }
+
+    /// Loads and judges `documents` in one task on the blocking pool.
+    async fn checked(
+        &self,
+        documents: Vec<Document>,
+        isolates: bool,
+        stage: Stage,
+    ) -> Result<(Loaded, Sections), CheckError> {
+        let inputs = Arc::clone(&self.0);
+        blocking(move || {
+            let (mut loaded, sections) = inputs.read(documents, isolates)?;
+            inputs.judge(&mut loaded, &sections, &stage)?;
+            Ok((loaded, sections))
+        })
+        .await
     }
 
     /// Only loads `documents`; [`Self::judge`] decides whether the result may serve.
@@ -129,17 +146,41 @@ impl Drafts {
         blocking(move || inputs.read(documents, isolates)).await
     }
 
-    /// Refuses a loaded config that the extensions' sections, an exposed bind or a missing model rule out.
+    /// Refuses a loaded config that the extensions' sections or an exposed bind rule out, as a start does.
     ///
-    /// At a `start` it also refuses a config with no valid source, and leaves a
-    /// model to the start's load, whose failure telemetry counts.
-    pub(crate) fn judge(&self, loaded: &mut Loaded, sections: &Sections, start: bool) -> Result<(), CheckError> {
+    /// It also refuses a config with no valid source, and leaves a model to the
+    /// start's load, whose failure telemetry counts.
+    pub(crate) async fn judge(&self, loaded: Loaded, sections: Sections) -> Result<(Loaded, Sections), CheckError> {
+        let inputs = Arc::clone(&self.0);
+        blocking(move || {
+            let mut loaded = loaded;
+            inputs.judge(&mut loaded, &sections, &Stage::Start)?;
+            Ok((loaded, sections))
+        })
+        .await
+    }
+}
+
+/// What a judged config is for, which sets the models whose files it checks.
+enum Stage {
+    /// A start: refuses a config with no valid source, and checks no model.
+    Start,
+    /// A check: checks every model.
+    Check,
+    /// A hotreload: checks the models the process did not load.
+    Reload(Arc<Process>),
+}
+
+impl Inputs {
+    /// Refuses a loaded config that the extensions' sections, an exposed bind or a missing model rule out.
+    fn judge(&self, loaded: &mut Loaded, sections: &Sections, stage: &Stage) -> Result<(), CheckError> {
+        let start = matches!(stage, Stage::Start);
         let mut problems = Vec::new();
         if start && loaded.config.sources.is_empty() {
             problems.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
         }
         let mut authenticated = false;
-        for check in &self.0.checkers {
+        for check in &self.checkers {
             match check(sections) {
                 Ok(answer) => authenticated |= answer,
                 Err(problem) => problems.push(problem),
@@ -164,23 +205,28 @@ impl Drafts {
             model: loaded
                 .entries
                 .model()
-                .filter(|_| self.0.options.catalog)
+                .filter(|_| self.options.catalog)
                 .map(Path::to_path_buf),
             ..privacy::Config::default()
+        };
+        // A model already in memory needs no file; a reload refuses the others as restart-only.
+        let unloaded = |privacy: &&privacy::Config| match stage {
+            Stage::Reload(process) => !process.loaded(privacy),
+            Stage::Start | Stage::Check => true,
         };
         let configs = loaded
             .config
             .sources
             .iter()
-            .filter_map(|source| source.privacy.as_ref());
-        Process::check(configs.chain([&spare])).map_err(|error| CheckError::Model {
+            .filter_map(|source| source.privacy.as_ref())
+            .chain([&spare])
+            .filter(unloaded);
+        Process::check(configs).map_err(|error| CheckError::Model {
             reason: error.to_string(),
             warnings: std::mem::take(&mut loaded.warnings),
         })
     }
-}
 
-impl Inputs {
     fn read(&self, documents: Vec<Document>, isolates: bool) -> Result<(Loaded, Sections), LoadError> {
         let mut options = self.options.clone();
         options.documents = documents;

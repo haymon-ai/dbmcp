@@ -28,7 +28,7 @@ An edit to any of these refuses the whole reload: nothing changes, and a warning
 | [`telemetry.*`](/configuration/telemetry) | Telemetry starts once per process. |
 | [`log_level`](/configuration#logging) | Logging starts once per process. |
 | `hotreload` | Turning hotreload off or on applies at the next start. |
-| [`privacy.model`](/privacy) | NER models load once at start; a reload needing a model not loaded then is refused. |
+| [`privacy.model`](/privacy) | NER models load once at start; a reload needing a model not loaded then is refused, and so is one whose files are missing. A model already loaded needs no files. |
 
 ## When one source is broken
 
