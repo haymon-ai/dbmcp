@@ -2,9 +2,8 @@
 //!
 //! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
 //! [`End`]ed, and only the loop publishes the [`Status`]. A live process is
-//! in one [`Step`]: listening (the storage hears that its first load serves),
-//! then up (the [`Reloader`] runs, reloads or retries), then draining, then
-//! closing.
+//! in one [`Step`]: listening (the first load settles), then up (the
+//! [`Reloader`] runs, reloads or retries), then draining, then closing.
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
@@ -306,7 +305,7 @@ struct Live {
 
 #[derive(Debug)]
 enum Step {
-    /// The transport listens; the storage has yet to hear that its first load serves.
+    /// The transport listens; the first load has yet to settle.
     Listening,
     /// The sources serve.
     Up,
@@ -380,7 +379,10 @@ impl Starting {
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
             }
             Self::Building(start, seed, contributions) => match build(app, *start, *seed, contributions).await {
-                Ok(serving) => State::Live(Box::new(Live::listening(serving))),
+                Ok(serving) => State::Live(Box::new(Live {
+                    serving,
+                    step: Step::Listening,
+                })),
                 Err(failed) => State::Ended(End::Failed(failed)),
             },
         })
@@ -441,21 +443,6 @@ impl Failed {
 }
 
 impl Live {
-    fn listening(serving: Serving) -> Self {
-        Self {
-            serving,
-            step: Step::Listening,
-        }
-    }
-
-    #[cfg(test)]
-    fn up(serving: Serving) -> Self {
-        Self {
-            serving,
-            step: Step::Up,
-        }
-    }
-
     /// The step as logged; private names, never a contract.
     fn name(&self) -> &'static str {
         match self.step {
@@ -646,15 +633,18 @@ async fn joined(transport: impl Future<Output = Result<Served, tokio::task::Join
 /// A live process serving through `reloader` with `transport`, stopped by `stop`.
 #[cfg(test)]
 fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &CancellationToken) -> Box<Live> {
-    Box::new(Live::up(Serving {
-        transport,
-        drain: CancellationToken::new(),
-        shutdown: Some(Box::pin(stop.clone().cancelled_owned())),
-        telemetry: None,
-        ticks: Some(reload::ticks()),
-        contributions: Arc::default(),
-        reloader,
-    }))
+    Box::new(Live {
+        serving: Serving {
+            transport,
+            drain: CancellationToken::new(),
+            shutdown: Some(Box::pin(stop.clone().cancelled_owned())),
+            telemetry: None,
+            ticks: Some(reload::ticks()),
+            contributions: Arc::default(),
+            reloader,
+        },
+        step: Step::Up,
+    })
 }
 
 /// Runs the lifecycle loop over `reloader` with no transport until `stop`.
@@ -1222,7 +1212,7 @@ mod tests {
     async fn a_panic_as_the_first_load_settles_stops_what_listens() {
         use crate::error::ErrorKind;
 
-        // Another process can take the port before the build binds it: try a fresh one.
+        // `free_port` can race: retry on a fresh one.
         let mut attempts = 3;
         let (port, ended) = loop {
             let port = dbmcp_testing::net::free_port();

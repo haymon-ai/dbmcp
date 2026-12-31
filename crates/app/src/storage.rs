@@ -36,8 +36,7 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// How the config from the last [`Storage::load`] ended: at the start once
     /// the transport listens, then after each reload from a new load until one applies.
     ///
-    /// A start that fails before then, as on a failed bind, never calls it. Stdio
-    /// listens at once, so a failed handshake comes after it.
+    /// Stdio listens at once, so a failed handshake comes after it.
     fn settled(&self, outcome: &ReloadOutcome) {
         let _ = outcome;
     }

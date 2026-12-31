@@ -652,17 +652,22 @@ impl Server {
         serde_json::from_str(&body).expect("the console answers JSON")
     }
 
-    /// The console once the storage heard how its first load ended, which comes after the port answers.
-    fn settled(&self) -> Value {
+    /// The console once `done` holds for it; `what` names the wait when it times out.
+    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
         let deadline = Instant::now() + TIMEOUT;
         loop {
             let console = self.console();
-            if !console["settled"].is_null() {
+            if done(&console) {
                 return console;
             }
-            assert!(Instant::now() < deadline, "not settled within {TIMEOUT:?}: {console}");
+            assert!(Instant::now() < deadline, "no {what} within {TIMEOUT:?}: {console}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The console once the first load settled.
+    fn settled(&self) -> Value {
+        self.until("settle", |console| !console["settled"].is_null())
     }
 
     /// Checks `yaml` through the console without storing it.
@@ -676,18 +681,7 @@ impl Server {
     fn edit(&self, yaml: &str, outcome: &str) -> Value {
         let (status, body) = self.send("PUT /console", Some("jane-token"), yaml);
         assert_eq!(status, 202, "{body}");
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            let console = self.console();
-            if console["reload"] == outcome {
-                return console;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no {outcome:?} within {TIMEOUT:?}: {console}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.until(outcome, |console| console["reload"] == outcome)
     }
 }
 
