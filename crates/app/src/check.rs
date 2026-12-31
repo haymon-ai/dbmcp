@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Problem, Sections, load_with};
 use dbmcp_policy::Process;
 use dbmcp_types::privacy;
 
@@ -34,7 +34,7 @@ pub enum CheckError {
         /// One value-free entry per extension that refused.
         problems: Vec<String>,
         /// What the loader warned about.
-        warnings: Vec<String>,
+        warnings: Vec<Problem>,
     },
 
     /// A privacy model the start would load lacks a file.
@@ -43,14 +43,14 @@ pub enum CheckError {
         /// Which file, and why; names no path.
         reason: String,
         /// What the loader warned about.
-        warnings: Vec<String>,
+        warnings: Vec<Problem>,
     },
 }
 
 impl CheckError {
     /// Returns what the loader warned about before the failure.
     #[must_use]
-    pub fn warnings(&self) -> &[String] {
+    pub fn warnings(&self) -> &[Problem] {
         match self {
             Self::Storage(_) => &[],
             Self::Load(error) => &error.warnings,
@@ -217,7 +217,7 @@ impl Inputs {
 }
 
 /// Returns what the loader warned about, whether the config loaded or not.
-pub(crate) fn warnings(checked: &Result<(Loaded, Sections), CheckError>) -> &[String] {
+pub(crate) fn warnings(checked: &Result<(Loaded, Sections), CheckError>) -> &[Problem] {
     match checked {
         Ok((loaded, _)) => &loaded.warnings,
         Err(error) => error.warnings(),

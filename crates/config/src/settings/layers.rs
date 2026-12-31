@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use dbmcp_env::Layers;
 
 use crate::error::LoadErrorKind;
+use crate::problem::{Problem, ProblemKind};
 use crate::source::Source;
 
 /// Stacks the env `files`, in order, below the `process` env.
@@ -19,15 +20,19 @@ use crate::source::Source;
 pub(super) fn read<'a>(
     process: &'a HashMap<String, String>,
     files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Problem>,
 ) -> Result<Layers<'a>, LoadErrorKind> {
     let mut layers = Layers::new(process);
     for file in files {
         let (path, text) = file?;
+        let unset = layers
+            .push(&path, &text)
+            .map_err(|errors| LoadErrorKind::EnvFile { path, errors })?;
+        // Their keys are variables, not settings, so they have no path.
         warnings.extend(
-            layers
-                .push(&path, &text)
-                .map_err(|errors| LoadErrorKind::EnvFile { path, errors })?,
+            unset
+                .into_iter()
+                .map(|text| Problem::new(ProblemKind::UnsetVariable, text)),
         );
     }
     Ok(layers)

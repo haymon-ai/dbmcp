@@ -1,6 +1,6 @@
 //! Why [`crate::App`] failed to start or serve, and why the sources failed to build.
 
-use dbmcp_config::LoadError;
+use dbmcp_config::{LoadError, Problem};
 
 use crate::check::CheckError;
 
@@ -38,7 +38,7 @@ pub(crate) enum ErrorKind {
     Refused {
         class: &'static str,
         problems: Vec<String>,
-        warnings: Vec<String>,
+        warnings: Vec<Problem>,
     },
 
     /// The reason is value-free.

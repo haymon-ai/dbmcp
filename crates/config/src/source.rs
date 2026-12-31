@@ -6,6 +6,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
+/// The input that holds a value.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// A process environment variable.

@@ -16,6 +16,7 @@ use serde_saphyr::Location;
 use crate::error::{InputError, LoadErrorKind};
 use crate::interpolate;
 use crate::node::{self, Node, SpannedNode, leaf};
+use crate::problem::Problem;
 use crate::registry::Raw;
 use crate::schema::{self, Compiled};
 use crate::settings::reader::entry_of;
@@ -30,17 +31,20 @@ pub(super) struct ConfigFiles {
     broken: IndexMap<String, Vec<String>>,
 }
 
+fn key(problem: &Problem) -> &str {
+    problem.path.as_deref().unwrap_or_default()
+}
+
 impl ConfigFiles {
     /// Parses, interpolates, and structure-checks the config `files`, in order.
     ///
-    /// `${}` reads `lookup` and its warnings go to `warnings`, prefixed with
-    /// the file path.
+    /// `${}` reads `lookup` and its warnings go to `warnings`.
     pub(super) fn read(
         files: impl IntoIterator<Item = Result<(PathBuf, String), LoadErrorKind>>,
         lookup: Lookup<'_>,
         schema: &Compiled,
         isolates: bool,
-        warnings: &mut Vec<String>,
+        warnings: &mut Vec<Problem>,
     ) -> Result<Self, LoadErrorKind> {
         let own = |path: &str| isolates && entry_of(path).is_some();
         let mut parsed = Vec::new();
@@ -52,21 +56,17 @@ impl ConfigFiles {
                 errors: vec![format!("{}:{}", path.display(), node::problem(&error))],
                 path: path.clone(),
             })?;
-            let in_file = |messages: &[String]| -> Vec<String> {
-                messages.iter().map(|m| format!("{}:{m}", path.display())).collect()
-            };
-            let outcome = interpolate::interpolate(&mut tree, lookup);
-            warnings.extend(in_file(&outcome.warnings));
-            if outcome.errors.iter().any(|(key, _)| !own(key)) {
+            let outcome = interpolate::interpolate(&mut tree, Some(&path), lookup);
+            warnings.extend(outcome.warnings);
+            if outcome.errors.iter().any(|error| !own(key(error))) {
                 return Err(LoadErrorKind::Interpolate {
-                    errors: in_file(&outcome.messages()),
+                    errors: outcome.errors,
                     path,
                 });
             }
-            for (key, message) in &outcome.errors {
-                let id = entry_of(key).expect("checked above");
-                let reasons = broken.entry(id.to_owned()).or_default();
-                reasons.push(format!("{}:{message}", path.display()));
+            for error in &outcome.errors {
+                let id = entry_of(key(error)).expect("checked above");
+                broken.entry(id.to_owned()).or_default().push(error.to_string());
             }
             let errors = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));

@@ -50,7 +50,11 @@ fn listed(sources: &[Entry], entries: &Entries) -> Vec<Listed> {
             labels: BTreeMap::new(),
             source: entries
                 .check(entry.id, &entry.settings, &BTreeMap::new())
-                .map(|(source, _)| source),
+                .map(|(source, _)| source)
+                .map_err(|problems| {
+                    let reasons: Vec<String> = problems.iter().map(|one| one.value_free().to_string()).collect();
+                    reasons.join("\n")
+                }),
         })
         .collect()
 }
