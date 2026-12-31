@@ -93,6 +93,10 @@ pub enum SqlError {
     #[error("Query blocked: this PRAGMA is not allowed")]
     PragmaBlocked,
 
+    /// `ATTACH` / `DETACH` blocked: `ATTACH` opens any file the process can reach.
+    #[error("Query blocked: ATTACH and DETACH are not allowed")]
+    AttachBlocked,
+
     /// Multiple SQL statements blocked.
     #[error("Query blocked: only single statements are allowed")]
     MultiStatement,
@@ -160,6 +164,7 @@ impl SqlError {
             | Self::UnreadableCharacter
             | Self::ExecutableCommentBlocked
             | Self::PragmaBlocked
+            | Self::AttachBlocked
             | Self::MultiStatement
             | Self::ModeDependent(_)
             | Self::Parse(_) => ErrorKind::Refused,
@@ -209,6 +214,7 @@ mod tests {
             SqlError::UnreadableCharacter,
             SqlError::ExecutableCommentBlocked,
             SqlError::PragmaBlocked,
+            SqlError::AttachBlocked,
             SqlError::MultiStatement,
             SqlError::ModeDependent("sql_mode ANSI_QUOTES is set".into()),
             SqlError::Parse("SQL parse error: unexpected token".into()),

@@ -170,6 +170,25 @@ async fn read_refuses_unsafe_sql() {
 }
 
 #[tokio::test]
+async fn write_refuses_attach_and_detach() {
+    let source = source(false);
+    for (sql, expected) in [
+        ("ATTACH DATABASE ':memory:' AS other", SqlError::AttachBlocked),
+        (
+            "UPDATE users SET name = name WHERE 0; ATTACH ':memory:' AS other",
+            SqlError::AttachBlocked,
+        ),
+        ("DETACH DATABASE main", SqlError::AttachBlocked),
+        ("\u{feff}ATTACH ':memory:' AS other", SqlError::UnreadableCharacter),
+    ] {
+        let err = try_write(&source, sql).await.expect_err(sql);
+        assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
+    }
+    let schemas = try_read(&source, "PRAGMA database_list").await.expect("list runs").rows;
+    assert_eq!(schemas.len(), 1, "{schemas:?}");
+}
+
+#[tokio::test]
 async fn read_runs_pragma_reads() {
     let source = source(false);
     let read = |query: &'static str| try_read(&source, query);

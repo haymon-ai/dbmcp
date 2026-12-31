@@ -15,11 +15,15 @@ impl SqliteSource {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadonlyViolation`] in read-only mode,
-    /// [`SqlError::UnreadableCharacter`] for a NUL byte, or
-    /// [`SqlError`] if the query fails. With column rules, also the
+    /// [`SqlError::UnreadableCharacter`] for a NUL byte or a space the
+    /// tokenizer reads as a letter, [`SqlError::AttachBlocked`] for `ATTACH`
+    /// or `DETACH`, [`SqlError::Parse`] for SQL the tokenizer cannot read,
+    /// or [`SqlError`] if the query fails. With column rules, also the
     /// policy's rejection or a withheld database error.
     ///
     /// [`SqlError`]: dbmcp_sql::SqlError
+    /// [`SqlError::AttachBlocked`]: dbmcp_sql::SqlError::AttachBlocked
+    /// [`SqlError::Parse`]: dbmcp_sql::SqlError::Parse
     /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
     pub async fn write(&self, WriteRequest { query }: WriteRequest) -> Result<WriteResponse, ToolError> {

@@ -215,41 +215,61 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
     }
 }
 
-/// Validates SQL for the write tool, rejecting `USE` and NUL bytes.
+/// Validates SQL for the write tool, rejecting `USE`, `ATTACH`, `DETACH` and NUL bytes.
 ///
-/// On `SQLite` and `PostgreSQL`, only a NUL byte is rejected.
+/// On `PostgreSQL`, only a NUL byte is rejected.
 ///
 /// `USE` would change the database of a pooled connection for later
-/// queries. The SQL is not parsed, so the database reports its own error for
+/// queries, and `SQLite`'s `ATTACH` opens any file the process can reach.
+/// The SQL is not parsed, so the database reports its own error for
 /// syntax the parser does not know (e.g. `MySQL` routine bodies, `DO`).
 /// Instead the tokens, executable comments (`/*! … */`, `/*M! … */`)
-/// expanded, are split at `;` and any part starting with `USE` is refused;
-/// the server refuses `USE` inside stored programs anyway. Only `MySQL` and
-/// `MariaDB` have `USE`. Comments the server reads otherwise are rejected
-/// first, so they cannot hide a `USE`.
+/// expanded, are split at `;` and any part starting with a refused keyword
+/// is refused; the server refuses `USE` inside stored programs anyway. Only
+/// `MySQL` and `MariaDB` have `USE`, only `SQLite` has `ATTACH`. Comments
+/// and characters the server reads otherwise are rejected first, so they
+/// cannot hide a refused statement.
 ///
 /// # Errors
 ///
 /// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
 /// [`SqlError::UnreadableCharacter`] for a NUL byte or SQL the server reads
-/// otherwise, or [`SqlError::UseBlocked`] if any statement starts with `USE`.
+/// otherwise, [`SqlError::UseBlocked`] if any statement starts with `USE`,
+/// or [`SqlError::AttachBlocked`] if one starts with `ATTACH` or `DETACH`.
 pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     if has_nul(sql, dialect) {
         return Err(SqlError::UnreadableCharacter);
     }
-    if !has_hints(dialect) {
-        return Ok(());
-    }
     let parse_error = |e: TokenizerError| SqlError::Parse(format!("SQL parse error: {e}"));
-    let tokens = dialect.tokenize(sql).map_err(parse_error)?;
-    let tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
-    if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
-        return Err(SqlError::UnreadableCharacter);
+    let any_starts_with = |tokens: &[Token], keywords: &[Keyword]| {
+        tokens
+            .split(|token| *token == Token::SemiColon)
+            .any(|statement| starts_with(statement, keywords))
+    };
+    match dialect {
+        Dialect::Postgres => Ok(()),
+        Dialect::Sqlite => {
+            let tokens = dialect.tokenize(sql).map_err(parse_error)?;
+            if tokens.iter().any(is_sqlite_space) {
+                return Err(SqlError::UnreadableCharacter);
+            }
+            if any_starts_with(&tokens, &[Keyword::ATTACH, Keyword::DETACH]) {
+                return Err(SqlError::AttachBlocked);
+            }
+            Ok(())
+        }
+        Dialect::Mysql | Dialect::Mariadb => {
+            let tokens = dialect.tokenize(sql).map_err(parse_error)?;
+            let tokens = expand_mariadb_hints(tokens, dialect).map_err(parse_error)?;
+            if tokens.iter().any(is_unreadable) || tokens.windows(2).any(is_cut_comment) {
+                return Err(SqlError::UnreadableCharacter);
+            }
+            if any_starts_with(&tokens, &[Keyword::USE]) {
+                return Err(SqlError::UseBlocked);
+            }
+            Ok(())
+        }
     }
-    if tokens.split(|token| *token == Token::SemiColon).any(starts_with_use) {
-        return Err(SqlError::UseBlocked);
-    }
-    Ok(())
 }
 
 /// Reports, per `;`-separated statement, whether it is an `INSERT`, `REPLACE`
@@ -300,12 +320,21 @@ fn is_cut_comment(pair: &[Token]) -> bool {
     matches!(pair, [Token::Whitespace(Whitespace::SingleLineComment { .. }), next] if *next != Token::Whitespace(Whitespace::Newline))
 }
 
-/// Reports whether the first token of `statement` that is not whitespace is `USE`.
-fn starts_with_use(statement: &[Token]) -> bool {
+/// Reports whether the first token of `statement` that is not whitespace is one of `keywords`.
+fn starts_with(statement: &[Token], keywords: &[Keyword]) -> bool {
     matches!(
         statement.iter().find(|token| !matches!(token, Token::Whitespace(_))),
-        Some(Token::Word(word)) if word.keyword == Keyword::USE
+        Some(Token::Word(word)) if keywords.contains(&word.keyword)
     )
+}
+
+/// Reports whether `token` is a word holding a character `SQLite` reads as a space.
+///
+/// `SQLite` skips U+FEFF and sqlx trims Unicode spaces off the SQL, but the
+/// tokenizer reads both as letters, which hides the keyword after them.
+fn is_sqlite_space(token: &Token) -> bool {
+    let space = |c: char| c == '\u{feff}' || c.is_whitespace();
+    matches!(token, Token::Word(word) if word.quote_style.is_none() && word.value.contains(space))
 }
 
 /// Validates that a SQL string contains exactly one statement.
@@ -1043,6 +1072,52 @@ mod tests {
         assert!(validate_read("SELECT /*+ MAX_EXECUTION_TIME(1) */ 1", Dialect::Mysql).is_ok());
         assert!(validate_read("SELECT '/*!'", Dialect::Postgres).is_ok());
         assert!(validate_read("SELECT '/*M!'", Dialect::Sqlite).is_ok());
+    }
+
+    #[test]
+    fn write_rejects_attach_and_detach_on_sqlite() {
+        for sql in [
+            "ATTACH DATABASE 'other.db' AS other",
+            "attach 'other.db' as other",
+            "DETACH DATABASE other",
+            "detach other",
+            "INSERT INTO t VALUES (1); ATTACH 'other.db' AS other",
+            "INSERT INTO t VALUES (1);\n/* x */ -- y\n\tATTACH 'other.db' AS other",
+            "SELECT ';'; ATTACH 'other.db' AS other",
+        ] {
+            assert_matches!(
+                validate_write(sql, Dialect::Sqlite),
+                Err(SqlError::AttachBlocked),
+                "{sql:?}"
+            );
+        }
+        for sql in [
+            "INSERT INTO t VALUES ('ATTACH')",
+            "INSERT INTO t VALUES (1); SELECT '; ATTACH ''other.db'' AS other'",
+            "INSERT INTO t VALUES (1) /* ; ATTACH 'other.db' AS other */",
+            "INSERT INTO t VALUES (1) -- ; ATTACH 'other.db' AS other",
+            "CREATE TABLE attach (detach INTEGER)",
+            "INSERT INTO \"attach\" VALUES (1)",
+            "EXPLAIN SELECT 1",
+        ] {
+            assert!(validate_write(sql, Dialect::Sqlite).is_ok(), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn write_rejects_what_sqlite_reads_otherwise() {
+        for sql in [
+            "\u{feff}ATTACH 'other.db' AS other",
+            "\u{3000}ATTACH 'other.db' AS other",
+            "INSERT INTO t VALUES (1);\u{feff}ATTACH 'other.db' AS other",
+        ] {
+            assert_matches!(
+                validate_write(sql, Dialect::Sqlite),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+        }
+        assert!(validate_write("INSERT INTO t VALUES ('\u{feff}\u{3000}')", Dialect::Sqlite).is_ok());
     }
 
     #[test]
