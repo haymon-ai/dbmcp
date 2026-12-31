@@ -656,6 +656,24 @@ impl Server {
         serde_json::from_str(&body).expect("the console answers JSON")
     }
 
+    /// The console once `done` holds for it; `what` names the wait when it times out.
+    fn until(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let console = self.console();
+            if done(&console) {
+                return console;
+            }
+            assert!(Instant::now() < deadline, "no {what} within {TIMEOUT:?}: {console}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The console once the first load settled.
+    fn settled(&self) -> Value {
+        self.until("settle", |console| !console["settled"].is_null())
+    }
+
     /// Checks `yaml` through the console without storing it.
     fn draft(&self, yaml: &str) -> String {
         let (status, body) = self.send("POST /console/check", Some("jane-token"), yaml);
@@ -667,18 +685,7 @@ impl Server {
     fn edit(&self, yaml: &str, outcome: &str) -> Value {
         let (status, body) = self.send("PUT /console", Some("jane-token"), yaml);
         assert_eq!(status, 202, "{body}");
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
-            let console = self.console();
-            if console["reload"] == outcome {
-                return console;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no {outcome:?} within {TIMEOUT:?}: {console}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        self.until(outcome, |console| console["reload"] == outcome)
     }
 }
 
@@ -729,7 +736,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     // The stored source serves, and the trail names the caller.
     server.assert_reads("read");
     assert_eq!(
-        server.console(),
+        server.settled(),
         json!({
             "started": ["sales"],
             "serving": ["sales"],
