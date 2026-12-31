@@ -2,8 +2,10 @@
 
 use std::collections::HashMap;
 use std::io::Write as _;
+use std::process::ExitCode;
 use std::sync::Arc;
 
+use dbmcp_config::LoadOptions;
 use dbmcp_types::{Config, Transport};
 
 use super::report::Report;
@@ -28,11 +30,15 @@ pub(crate) enum Stage {
 impl Stage {
     pub(crate) fn loading(environment: &HashMap<String, String>) -> Self {
         Self::Loading {
-            http: environment
-                .get(TRANSPORT_VAR)
-                .is_some_and(|value| value == Transport::Http.as_str()),
+            http: selects_http(environment),
         }
     }
+}
+
+fn selects_http(environment: &HashMap<String, String>) -> bool {
+    environment
+        .get(TRANSPORT_VAR)
+        .is_some_and(|value| value == Transport::Http.as_str())
 }
 
 #[derive(Debug)]
@@ -64,6 +70,13 @@ impl Answer {
         }
     }
 
+    fn refused(reason: &str, environment: &HashMap<String, String>) -> Self {
+        Self {
+            line: reason.to_owned(),
+            report: (!selects_http(environment)).then(|| Report::stated("refused", reason.to_owned())),
+        }
+    }
+
     /// Blocks until stdin closes, the client is gone, or a deadline passes;
     /// returns at once when there is no report or
     /// stdin is a terminal.
@@ -89,6 +102,19 @@ pub(crate) fn report_early(class: &str, problem: String, line: &str) {
     .send();
 }
 
+/// Refuses a start for `reason`, on stderr and to a waiting stdio client.
+///
+/// For a build that cannot start before it has an [`App`](crate::App) to run. The client
+/// shows `reason`, so keep it free of values. Nothing goes to stdout when the environment of
+/// `options` selects the `http` transport.
+///
+/// It blocks while a client reads the answer, so call it from a synchronous `main` or a
+/// blocking task.
+pub fn refuse(reason: &str, options: &LoadOptions) -> ExitCode {
+    Answer::refused(reason, &options.environment).send();
+    ExitCode::FAILURE
+}
+
 /// Whether stdin is a terminal, where no client waits for a reply.
 fn stdin_is_terminal() -> bool {
     use std::io::IsTerminal as _;
@@ -97,7 +123,6 @@ fn stdin_is_terminal() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use dbmcp_config::LoadOptions;
     use dbmcp_policy::RedactorInitError;
     use dbmcp_ssh::SshError;
     use dbmcp_types::{Source, SourceId, database, privacy, telemetry};
@@ -196,6 +221,68 @@ mod tests {
             Stage::loading(&HashMap::new()),
             Stage::Loading { http: false }
         ));
+    }
+
+    #[test]
+    fn a_refusal_answers_unless_the_options_select_http() {
+        let refused = |transport: Option<&str>| {
+            let environment = transport
+                .map(|value| (TRANSPORT_VAR.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect();
+            Answer::refused("the store cannot be opened", &environment)
+        };
+
+        let answer = refused(None);
+        assert_eq!(answer.line, "the store cannot be opened");
+        let message = answer.report.expect("a client may wait").render(None);
+        assert!(
+            message.starts_with("dbmcp could not start: refused: the store cannot be opened\n"),
+            "{message}"
+        );
+        assert!(refused(Some("stdio")).report.is_some());
+        assert!(refused(Some("http")).report.is_none());
+    }
+
+    /// Set for the child that runs [`refuse_answers_a_waiting_client_and_fails`].
+    const REFUSE_CHILD: &str = "DBMCP_APP_REFUSE_CHILD";
+
+    /// The answer goes to the real stdout, so the test runs again as a child with a piped stdin.
+    #[test]
+    fn refuse_answers_a_waiting_client_and_fails() {
+        use std::io::Write as _;
+        use std::process::{ExitCode, Stdio};
+
+        if std::env::var_os(REFUSE_CHILD).is_some() {
+            let code = refuse("the store cannot be opened", &LoadOptions::default());
+            assert_eq!(code, ExitCode::FAILURE);
+            return;
+        }
+        let mut child = dbmcp_testing::process::rerun("answer::send::tests::refuse_answers_a_waiting_client_and_fails")
+            .env(REFUSE_CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("child runs");
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":0,"method":"initialize","params":{{}}}}"#
+        )
+        .expect("request is sent");
+        drop(stdin);
+
+        let output = child.wait_with_output().expect("child ends");
+
+        dbmcp_testing::process::assert_one_passed(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("dbmcp could not start: refused: the store cannot be opened"),
+            "{stdout}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("the store cannot be opened"), "{stderr}");
     }
 
     #[test]

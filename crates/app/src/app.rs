@@ -231,16 +231,29 @@ impl App {
     /// # Panics
     ///
     /// Panics if the Tokio runtime cannot be built.
-    pub fn run_with(mut self, options: LoadOptions) -> ExitCode {
-        panic::hook();
+    pub fn run_with(self, options: LoadOptions) -> ExitCode {
         let runtime = runtime();
-        // The future owns the app, so a storage, catalog or extension drops inside the runtime.
-        let result = runtime.block_on(async move { lifecycle::run(&mut self, options).await });
+        let code = runtime.block_on(self.serve(options));
         // Tokio cannot cancel its blocking stdin read, so a signal-ended stdio
         // session would otherwise hang here until stdin closes.
         runtime.shutdown_background();
+        code
+    }
+
+    /// Runs the process as [`App::run_with`] does, in the caller's Tokio runtime.
+    ///
+    /// End that runtime with [`Runtime::shutdown_background`]: Tokio cannot cancel its
+    /// blocking stdin read, so a stdio session a signal ended would otherwise hang until
+    /// stdin closes.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a Tokio runtime.
+    pub async fn serve(mut self, options: LoadOptions) -> ExitCode {
+        panic::hook();
+        // The future owns the app, so a storage, catalog or extension drops inside the runtime.
         // The lifecycle answered a failure itself.
-        match result {
+        match lifecycle::run(&mut self, options).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         }
@@ -807,6 +820,25 @@ mod tests {
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];
 
         let code = app().extension(greeter).extension(Refuser).run_with(options);
+
+        assert_eq!(code, ExitCode::FAILURE);
+        assert_eq!(*seen.lock().expect("lock"), ["hello"]);
+    }
+
+    #[test]
+    fn serve_runs_in_the_callers_runtime() {
+        let greeter = Greeter::default();
+        let seen = Arc::clone(&greeter.seen);
+        let mut options = LoadOptions::default();
+        let yaml = "transport: http\ndatabase:\n  backend: sqlite\n  name: ':memory:'\ngreeting:\n  text: hello\n";
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+        // A runtime built inside this one would panic.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime builds");
+
+        let code = runtime.block_on(app().extension(greeter).extension(Refuser).serve(options));
 
         assert_eq!(code, ExitCode::FAILURE);
         assert_eq!(*seen.lock().expect("lock"), ["hello"]);

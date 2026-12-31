@@ -1,6 +1,7 @@
 //! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
 //!
-//! A build with its own arguments extends [`command`] and calls [`App::run_with`].
+//! A build with its own arguments extends [`command`] and calls [`App::run_with`], or
+//! [`App::serve`] in its own runtime; [`refuse`] reports why it starts no app.
 //! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here,
 //! and the `${}` grammar the loader resolves config values by ([`substitute`], [`variables`]).
 
@@ -32,6 +33,7 @@ mod stdio;
 mod storage;
 
 pub use announcer::Announcer;
+pub use answer::refuse;
 pub use app::App;
 pub use catalog::{Applied, Catalog, Changes, Listed, Readiness, Setup, Snapshot};
 pub use check::{CheckError, Drafts};
