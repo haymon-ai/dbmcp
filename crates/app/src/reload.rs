@@ -776,7 +776,6 @@ pub(crate) mod tests {
             ["old", "new"],
             "the catalog is read again with the new variables"
         );
-
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
             broken: vec!["two".to_owned()],

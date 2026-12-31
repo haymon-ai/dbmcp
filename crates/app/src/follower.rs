@@ -42,13 +42,12 @@ impl Followed {
 
 pub(crate) struct Follower {
     catalog: Arc<dyn Catalog>,
-    /// Replaced by a reload that changed them, which asks for the snapshot again.
     entries: watch::Receiver<Arc<Entries>>,
     reloaded: watch::Sender<Arc<Entries>>,
     sources: Sources,
     /// The change last read.
     upto: i64,
-    /// The next read is a full one; only a snapshot that was read clears it.
+    /// Whether to read the snapshot next; stays set until that succeeds.
     due: bool,
     followed: watch::Sender<Followed>,
 }
@@ -135,7 +134,7 @@ impl Follower {
         true
     }
 
-    /// What to [apply](Sources::apply); `None` if nothing changed. Applies nothing, so a dropped read loses nothing.
+    /// What to [apply](Sources::apply); `None` if nothing changed. A dropped read loses nothing.
     async fn read(&mut self) -> Result<Option<(Vec<Listed>, Option<Vec<String>>)>, String> {
         let entries = {
             // One borrow for both, or entries sent in between would count as seen.
@@ -143,20 +142,19 @@ impl Follower {
             self.due |= current.has_changed();
             Arc::clone(&current)
         };
-        let (catalog, since, due) = (&self.catalog, self.upto, &mut self.due);
         let reading = async {
-            let changes = if *due {
+            let changes = if self.due {
                 Changes::Resync
             } else {
-                catalog.changes(since, &entries).await?
+                self.catalog.changes(self.upto, &entries).await?
             };
             Ok(match changes {
                 Changes::Unchanged => None,
                 Changes::Delta { changed, gone, upto } => Some((changed, Some(gone), upto)),
                 Changes::Resync => {
-                    *due = true;
-                    let Snapshot { sources, upto } = catalog.snapshot(&entries).await?;
-                    *due = false;
+                    self.due = true;
+                    let Snapshot { sources, upto } = self.catalog.snapshot(&entries).await?;
+                    self.due = false;
                     Some((sources, None, upto))
                 }
             })
@@ -237,7 +235,6 @@ pub(crate) mod tests {
             *self.0.all.lock().expect("all lock") = Some(Snapshot { sources, upto });
         }
 
-        /// Fails each snapshot until it [holds](Self::holds) sources again.
         fn forgets(&self) {
             *self.0.all.lock().expect("all lock") = None;
         }
