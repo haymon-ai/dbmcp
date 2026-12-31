@@ -118,7 +118,8 @@ pub fn start(config: &Config) -> Telemetry {
 /// Counts `dbmcp.process.starts` with the number of `sources` and one sampled setting of one of them.
 ///
 /// Call it once per process, when the sources it serves are known: those of
-/// `config`, or those kept outside it. Does nothing until [`start`] succeeds.
+/// `config`, or those kept outside it, or none when the start fails before
+/// they are known. Does nothing until [`start`] succeeds.
 pub fn started<'a>(config: &Config, sources: impl IntoIterator<Item = &'a Source>) {
     let sources: Vec<&Source> = sources.into_iter().collect();
     // No random number: the start goes without a sample rather than a biased one.

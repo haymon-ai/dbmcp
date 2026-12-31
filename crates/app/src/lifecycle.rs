@@ -119,15 +119,21 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
         spare,
         tool_changes,
     } = seed;
-    // A catalog's sources are known only once it is read.
-    if feed.is_none() {
+    // A catalog's sources are known only once it is read; a start that fails before counts none.
+    let catalog = feed.is_some();
+    if !catalog {
         dbmcp_telemetry::started(&config, &config.sources);
     }
     let configured = Arc::clone(&config);
     let load = move || spare.load(configured.sources.iter().filter_map(|source| source.privacy.as_ref()));
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),
-        Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
+        Err(error) => {
+            if catalog {
+                dbmcp_telemetry::started(&config, []);
+            }
+            return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry));
+        }
     };
     let metrics = Metrics::default();
     let mut info = Implementation::new(app.name, app.version);
@@ -150,7 +156,12 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     );
     let fleet = match built.await {
         Ok(fleet) => fleet,
-        Err(error) => return Err(Failed::built(error, config, telemetry)),
+        Err(error) => {
+            if catalog {
+                dbmcp_telemetry::started(&config, []);
+            }
+            return Err(Failed::built(error, config, telemetry));
+        }
     };
     if let Some(sources) = fleet.catalogued() {
         dbmcp_telemetry::started(&config, sources);
@@ -1191,13 +1202,10 @@ mod tests {
         (port, body)
     }
 
-    #[tokio::test]
-    async fn a_start_with_a_catalog_counts_the_sources_whose_settings_are_valid() {
+    /// A start with no source that exports to the collector at `port`.
+    fn exporting(port: u16) -> crate::reload::Start {
         use dbmcp_types::telemetry::{Channel, Config, Destination, Sink};
 
-        use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
-
-        let (port, body) = collector();
         let start = http_start(Vec::new(), None);
         start.live.send_modify(|config| {
             Arc::make_mut(config).telemetry = Ok(Config {
@@ -1211,6 +1219,15 @@ mod tests {
                 channel: Channel::Direct,
             });
         });
+        start
+    }
+
+    #[tokio::test]
+    async fn a_start_with_a_catalog_counts_the_sources_whose_settings_are_valid() {
+        use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
+
+        let (port, body) = collector();
+        let start = exporting(port);
         let sources = vec![listed("1", "one"), listed("2", "two"), broken("3", "three")];
         let seed = Seed {
             feed: Some(feed(Fake::new(sources), crate::Setup::FirstCall)),
@@ -1230,6 +1247,39 @@ mod tests {
         let two = b"dbmcp.source.count\x12\x03\x0a\x012";
         assert!(
             body.windows(two.len()).any(|window| window == two),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_with_a_catalog_counts_a_start_with_no_source() {
+        use crate::follower::tests::{Fake, feed};
+
+        let (port, body) = collector();
+        let seed = Seed {
+            feed: Some(feed(Fake::default(), crate::Setup::FirstCall)),
+            ..Seed::for_test()
+        };
+        let app = crate::App::new("dbmcp", "0.0.0");
+
+        let Err(failed) = super::build(
+            &app,
+            exporting(port),
+            seed,
+            crate::contributions::Contributions::default(),
+        )
+        .await
+        else {
+            panic!("the build succeeds");
+        };
+        failed.answer().await;
+
+        let body = body.join().expect("the collector ends");
+        // An OTLP string attribute: the key, then the value in its `AnyValue`.
+        let none = b"dbmcp.source.count\x12\x03\x0a\x010";
+        assert!(
+            body.windows(none.len()).any(|window| window == none),
             "{}",
             String::from_utf8_lossy(&body)
         );
