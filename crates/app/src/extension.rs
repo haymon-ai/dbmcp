@@ -114,8 +114,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// source under the old sections, even one whose id stayed the same.
     ///
     /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
-    /// `authenticates`, `guard`, `observer`, `route` and `open` are not read
-    /// again: turning authentication off live would leave `/mcp` open.
+    /// `guard`, `observer`, `route` and `open` are not read again: turning
+    /// authentication off live would leave `/mcp` open.
     ///
     /// # Errors
     ///
@@ -131,11 +131,14 @@ pub trait Extension: Debug + Send + Sync + 'static {
         async { Ok(Reconfigure::Restart) }
     }
 
-    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
+    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate, by `config`.
     ///
-    /// Read once, after `init`, and trusted: `true` lets HTTP bind a non-loopback
-    /// host without `http.auth_token` and turns that token's check off.
-    fn authenticates(&self) -> bool {
+    /// Asked of the validated sections in every check, the start's included, and
+    /// trusted: `true` lets HTTP bind a non-loopback host without `http.auth_token`
+    /// and turns that token's check off. A hotreload's answer only decides whether
+    /// its config is refused; the running routes stay.
+    fn authenticates(config: &Self::Config) -> bool {
+        let _ = config;
         false
     }
 
@@ -202,8 +205,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
-/// Checks one extension's sections; fails with a value-free reason.
-pub(crate) type Checker = fn(&Sections) -> Result<(), String>;
+/// Checks one extension's sections and tells whether they authenticate; fails with a value-free reason.
+pub(crate) type Checker = fn(&Sections) -> Result<bool, String>;
 
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
@@ -212,8 +215,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// [`Plugged::check`] without keeping the sections.
     fn checker(&self) -> Checker;
 
-    /// Takes and keeps the extension's sections.
-    fn check(&mut self, sections: &Sections) -> Result<(), String>;
+    /// Takes and keeps the extension's sections; returns whether they authenticate.
+    fn check(&mut self, sections: &Sections) -> Result<bool, String>;
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>>;
 
@@ -230,6 +233,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
         extension: Arc::new(extension),
         config: None,
+        authenticates: false,
     })
 }
 
@@ -237,6 +241,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
 struct Plug<T: Extension> {
     extension: Arc<T>,
     config: Option<T::Config>,
+    authenticates: bool,
 }
 
 impl<T: Extension> Plugged for Plug<T> {
@@ -245,12 +250,14 @@ impl<T: Extension> Plugged for Plug<T> {
     }
 
     fn checker(&self) -> Checker {
-        |sections| sections.take::<T::Config>().map(drop)
+        |sections| sections.take::<T::Config>().map(|config| T::authenticates(&config))
     }
 
-    fn check(&mut self, sections: &Sections) -> Result<(), String> {
-        self.config = Some(sections.take::<T::Config>()?);
-        Ok(())
+    fn check(&mut self, sections: &Sections) -> Result<bool, String> {
+        let config = sections.take::<T::Config>()?;
+        self.authenticates = T::authenticates(&config);
+        self.config = Some(config);
+        Ok(self.authenticates)
     }
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>> {
@@ -268,7 +275,7 @@ impl<T: Extension> Plugged for Plug<T> {
         Box::pin(async move {
             let extension = Arc::get_mut(&mut self.extension).expect("init runs before a contribution shares it");
             extension.init(init, hub).await?;
-            Ok(Contributor::new(Arc::clone(&self.extension)))
+            Ok(Contributor::new(Arc::clone(&self.extension), self.authenticates))
         })
     }
 

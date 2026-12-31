@@ -148,8 +148,8 @@ impl App {
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
     /// extension's [`Configuration::validate`](crate::Configuration::validate).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
-    /// so a start can still fail on those. A non-loopback bind that only an
-    /// extension could authenticate is a warning.
+    /// so a start can still fail on those. A non-loopback bind is refused unless
+    /// an extension's sections authenticate.
     ///
     /// Warnings are returned in [`Loaded::warnings`], not logged. A [`catalog`](App::catalog) is not read.
     ///
@@ -278,15 +278,21 @@ impl App {
         })
     }
 
-    /// Each problem of the extensions' sections, and of the sources if none is valid.
-    fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> Vec<String> {
+    /// Each problem of the extensions' sections, and of the sources if none is valid;
+    /// then whether an extension's sections authenticate.
+    fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> (Vec<String>, bool) {
         let mut findings = Vec::new();
         if loaded.config.sources.is_empty() {
             findings.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
         }
-        let extensions = self.extensions.iter_mut();
-        findings.extend(extensions.filter_map(|extension| extension.check(sections).err()));
-        findings
+        let mut authenticated = false;
+        for extension in &mut self.extensions {
+            match extension.check(sections) {
+                Ok(answer) => authenticated |= answer,
+                Err(problem) => findings.push(problem),
+            }
+        }
+        (findings, authenticated)
     }
 
     /// Checks the extensions' sections, then initialises the extensions in
@@ -299,7 +305,7 @@ impl App {
             sections,
             watched,
         } = init;
-        let findings = self.findings(&loaded, &sections);
+        let (findings, authenticated) = self.findings(&loaded, &sections);
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Refused {
             class,
@@ -308,6 +314,11 @@ impl App {
         };
         if !findings.is_empty() {
             return Err(refused("invalid settings", findings));
+        }
+        if let Some(error) = loaded.unauthenticated
+            && !authenticated
+        {
+            return Err(error.into());
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
@@ -358,14 +369,6 @@ impl App {
             return Err(refused("extension", problems));
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
-        let authenticated = contributions.authenticated();
-        // A reload checks with this answer, so it refuses what a restart would.
-        drafts.authenticated(authenticated);
-        if let Some(error) = loaded.unauthenticated
-            && !authenticated
-        {
-            return Err(error.into());
-        }
         let spare = self.catalog.is_some() || !loaded.broken.is_empty();
         let seed = Seed {
             model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
@@ -1020,19 +1023,19 @@ mod tests {
 
     #[derive(Debug, Default)]
     struct Doorman {
-        on: bool,
+        seen: Arc<Mutex<Vec<String>>>,
     }
 
     impl Extension for Doorman {
         type Config = Greeting;
 
-        async fn init(&mut self, init: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
-            self.on = init.config.greeting.is_some();
+        async fn init(&mut self, _: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
+            self.seen.lock().expect("lock").push("init".to_owned());
             Ok(())
         }
 
-        fn authenticates(&self) -> bool {
-            self.on
+        fn authenticates(config: &Greeting) -> bool {
+            config.greeting.is_some()
         }
     }
 
@@ -1046,8 +1049,10 @@ mod tests {
     }
 
     #[test]
-    fn an_exposed_bind_no_extension_authenticates_is_refused() {
-        for mut app in [app(), app().extension(Parting), app().extension(Doorman::default())] {
+    fn an_exposed_bind_no_extension_authenticates_is_refused_before_any_init() {
+        let doorman = Doorman::default();
+        let seen = Arc::clone(&doorman.seen);
+        for mut app in [app(), app().extension(Parting), app().extension(doorman)] {
             let error = prepare(&mut app, EXPOSED).expect_err("refused");
 
             assert!(matches!(error, ErrorKind::Config(_)), "{error:?}");
@@ -1058,6 +1063,7 @@ mod tests {
                 "{error}"
             );
         }
+        assert!(seen.lock().expect("lock").is_empty());
     }
 
     fn checked(app: &App, yaml: &str) -> Result<(Loaded, Sections), CheckError> {
@@ -1104,27 +1110,29 @@ mod tests {
     }
 
     #[test]
-    fn a_check_warns_when_only_an_extension_can_authenticate_an_exposed_bind() {
-        let error = checked(&app(), EXPOSED).expect_err("no extension could");
-        assert!(matches!(error, CheckError::Load(_)), "{error:?}");
+    fn a_check_refuses_an_exposed_bind_unless_an_extensions_sections_authenticate() {
+        for app in [app(), app().extension(Doorman::default())] {
+            let error = checked(&app, EXPOSED).expect_err("nothing authenticates");
+            assert!(
+                matches!(&error, CheckError::Load(_)) && error.to_string().contains("refusing to bind"),
+                "{error:?}"
+            );
+        }
 
-        let (loaded, _) = checked(&app().extension(Doorman::default()), EXPOSED).expect("valid");
-        let [warning] = loaded.warnings.as_slice() else {
-            panic!("one warning: {:?}", loaded.warnings);
-        };
-        assert!(
-            warning.contains("refusing to bind") && warning.ends_with("unless an extension authenticates"),
-            "{warning}"
-        );
+        let app = app().extension(Doorman::default());
+        let (loaded, _) = checked(&app, &format!("{EXPOSED}greeting:\n  text: hello\n")).expect("valid");
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(loaded.unauthenticated.is_none());
     }
 
     #[test]
-    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_an_extension_authenticates() {
-        for (greeting, passes) in [("", false), ("greeting:\n  text: hello\n", true)] {
+    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_its_own_sections_authenticate() {
+        const GREETING: &str = "greeting:\n  text: hello\n";
+        for (started, drafted, passes) in [("", "", false), (GREETING, GREETING, true), (GREETING, "", false)] {
             let mut app = app().extension(Doorman::default());
             let mut options = LoadOptions::default();
-            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{greeting}"))];
-            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
+            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{started}"))];
+            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{drafted}"));
 
             let checked = runtime().block_on(async {
                 let (start, _) = load_and_initialise(&mut app, options).await.expect("prepares");

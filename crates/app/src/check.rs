@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io::Write as _;
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use dbmcp_config::{Document, LoadError, LoadOptions, Loaded, Sections, load_with};
 
@@ -57,8 +57,6 @@ struct Inputs {
     options: LoadOptions,
     fragments: Vec<serde_json::Value>,
     checkers: Vec<Checker>,
-    /// Unset until every `init` returned.
-    authenticated: OnceLock<bool>,
 }
 
 impl fmt::Debug for Drafts {
@@ -73,22 +71,16 @@ impl Drafts {
             options,
             fragments,
             checkers,
-            authenticated: OnceLock::new(),
         }))
-    }
-
-    /// Records whether an extension authenticates HTTP requests.
-    pub(crate) fn authenticated(&self, by_extension: bool) {
-        let _ = self.0.authenticated.set(by_extension);
     }
 
     /// Checks the config with `documents` in place of the storage's.
     ///
     /// Reads the config and env files again. Unlike a start or a hotreload, it
-    /// refuses an invalid source. Once every
-    /// `init` returned, a non-loopback bind no extension authenticates is
-    /// refused. It does not ask [`Extension::reconfigure`](crate::Extension::reconfigure),
-    /// nor tell which changes need a restart.
+    /// refuses an invalid source. A non-loopback bind is refused unless an
+    /// extension's sections in `documents` authenticate. It does not ask
+    /// [`Extension::reconfigure`](crate::Extension::reconfigure), nor tell which
+    /// changes need a restart.
     ///
     /// A draft can read any environment variable through `${}`, and the error and
     /// the warnings can quote it: accept drafts only from those who may edit the
@@ -119,26 +111,26 @@ impl Inputs {
         let mut options = self.options.clone();
         options.documents = documents;
         options.isolates = isolates;
-        let authenticated = self.authenticated.get().copied();
-        options.authenticates = authenticated.unwrap_or(!self.checkers.is_empty());
+        options.authenticates = !self.checkers.is_empty();
         let (mut loaded, sections) = load_with(&options, &self.fragments)?;
-        let problems: Vec<String> = self
-            .checkers
-            .iter()
-            .filter_map(|check| check(&sections).err())
-            .collect();
+        let mut authenticated = false;
+        let mut problems = Vec::new();
+        for check in &self.checkers {
+            match check(&sections) {
+                Ok(answer) => authenticated |= answer,
+                Err(problem) => problems.push(problem),
+            }
+        }
         if !problems.is_empty() {
             return Err(CheckError::Sections {
                 problems,
                 warnings: loaded.warnings,
             });
         }
-        // Whether an extension authenticates is known only after its `init`.
-        if authenticated.is_none()
-            && let Some(refusal) = &loaded.unauthenticated
+        if let Some(refusal) = loaded.unauthenticated.take()
+            && !authenticated
         {
-            let unless = |problem| format!("{problem}; the start fails unless an extension authenticates");
-            loaded.warnings.extend(refusal.problems().into_iter().map(unless));
+            return Err(refusal.into());
         }
         Ok((loaded, sections))
     }
