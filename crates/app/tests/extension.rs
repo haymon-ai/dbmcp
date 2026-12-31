@@ -124,7 +124,7 @@ impl Configuration for AuthConfig {
 struct Identity(String);
 
 #[derive(Debug, Default)]
-struct Auth(Option<Arc<Login>>);
+struct Auth(Gate);
 
 #[derive(Debug)]
 struct Login {
@@ -139,16 +139,16 @@ impl Extension for Auth {
     async fn init(&mut self, init: ExtensionInit<AuthConfig>, hub: &mut Hub) -> Result<(), String> {
         let trail = Arc::<Trail>::default();
         hub.provide(Arc::clone(&trail))?;
-        self.0 = init.config.auth.map(|section| {
+        self.0 = Gate(init.config.auth.map(|section| {
             let section = RwLock::new(Arc::new(section));
             Arc::new(Login { section, trail })
-        });
-        hub.provide(Gate(self.0.clone()))
+        }));
+        hub.provide(self.0.clone())
     }
 
     async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
         // `route` is not read again, so turning auth on or off needs a restart.
-        let (Some(login), Some(section)) = (self.0.clone(), config.auth) else {
+        let (Some(login), Some(section)) = (self.0.0.clone(), config.auth) else {
             return Ok(Reconfigure::Restart);
         };
         let section = Arc::new(section);
@@ -162,12 +162,12 @@ impl Extension for Auth {
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {
-        Gate(self.0.clone()).wrap(router)
+        self.0.wrap(router)
     }
 }
 
-/// The `auth` check, for the pages of the extensions plugged in after [`Auth`].
-#[derive(Clone, Debug)]
+/// The `auth` check, for pages of extensions plugged in after [`Auth`].
+#[derive(Clone, Debug, Default)]
 struct Gate(Option<Arc<Login>>);
 
 impl Gate {
@@ -321,7 +321,7 @@ struct Console {
     editor: watch::Sender<(i64, String)>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
     trail: Arc<Trail>,
-    gate: Option<Gate>,
+    gate: Gate,
     running: Option<Arc<ExtensionInit<()>>>,
 }
 
@@ -331,7 +331,7 @@ impl Console {
             editor: store.editor.clone(),
             settled: Arc::clone(&store.settled),
             trail: Arc::default(),
-            gate: None,
+            gate: Gate::default(),
             running: None,
         }
     }
@@ -346,7 +346,7 @@ impl Extension for Console {
         }
         self.running = Some(Arc::new(init));
         self.trail = hub.require()?;
-        self.gate = Some(hub.require()?);
+        self.gate = hub.require()?;
         Ok(())
     }
 
@@ -397,7 +397,7 @@ impl Extension for Console {
             .route("/console", get(show).put(edit))
             .route("/console/check", post(check))
             .route("/console/probe", post(probe));
-        Some(self.gate.as_ref().expect("init runs before routes").wrap(pages))
+        Some(self.gate.wrap(pages))
     }
 
     async fn close(&self, _: tokio::time::Instant) {

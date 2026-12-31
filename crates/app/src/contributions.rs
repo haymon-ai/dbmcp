@@ -94,17 +94,16 @@ impl Contributions {
         !self.0.is_empty()
     }
 
-    /// Wraps `mcp`, the last extension plugged in outermost, then adds every page outside those layers.
+    /// Wraps `mcp`, the last extension outermost, then adds every page outside those layers.
     pub(crate) fn mount(&self, mut mcp: axum::Router) -> axum::Router {
         for contribution in &self.0 {
             mcp = contribution.hooks.route(mcp);
         }
-        let mut pages = axum::Router::new();
-        for contribution in &self.0 {
-            if let Some(more) = contribution.hooks.routes() {
-                pages = pages.merge(more);
-            }
-        }
+        let pages = self
+            .0
+            .iter()
+            .filter_map(|contribution| contribution.hooks.routes())
+            .fold(axum::Router::new(), axum::Router::merge);
         // `mcp` last: of two default fallbacks `merge` keeps the second, and only `mcp`'s has the layers.
         pages.merge(mcp)
     }

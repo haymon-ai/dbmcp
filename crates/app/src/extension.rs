@@ -163,11 +163,11 @@ pub trait Extension: Debug + Send + Sync + 'static {
         router
     }
 
-    /// Pages served beside `/mcp`, outside every `/mcp` layer, over HTTP only.
+    /// Pages served beside `/mcp`, over HTTP only.
     ///
     /// Read once, after `init`. They skip the bearer check and every
-    /// [`Extension::route`] layer in any plug order, so a page that needs
-    /// authentication adds its own layer. They get the `Host`/`Origin` check
+    /// [`Extension::route`] layer, so a page that needs authentication adds
+    /// its own layer. They get the `Host`/`Origin` check
     /// (DNS rebinding protection) and CORS: `Host` must be in
     /// `http.allowed_hosts`, and an `Origin`, if sent, in `http.allowed_origins`
     /// or the server's own. `Origin: null`, which a form sends under
@@ -178,7 +178,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// and behind a TLS proxy without HSTS an `http://` page of the same host
     /// passes in a browser that sends no `Sec-Fetch-Site`.
     ///
-    /// A path under `/mcp/` takes that path from the MCP endpoint and its checks.
+    /// A page under `/mcp/` replaces the MCP endpoint and its checks at that path.
     ///
     /// # Panics
     ///

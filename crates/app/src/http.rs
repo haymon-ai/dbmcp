@@ -725,15 +725,20 @@ mod tests {
         }
     }
 
+    impl Doorman {
+        fn contribution(self) -> Contribution {
+            let on = self.on;
+            Contributor::new(Arc::new(self), on).read()
+        }
+    }
+
     /// The status and body of an `initialize` presenting `token` to `doorman` beside [`TEST_TOKEN`].
     async fn knock(doorman: Doorman, token: &str) -> (StatusCode, String) {
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let on = doorman.on;
-        let contribution = Contributor::new(Arc::new(doorman), on).read();
-        send(router_with_token(vec![contribution]).await, request).await
+        send(router_with_token(vec![doorman.contribution()]).await, request).await
     }
 
     #[tokio::test]
@@ -756,7 +761,7 @@ mod tests {
 
     /// [`Metadata`] plugged in before and after a tagging layer and a bearer check.
     fn either_order() -> [Vec<Contribution>; 2] {
-        let doorman = || Contributor::new(Arc::new(Doorman { on: true }), true).read();
+        let doorman = || Doorman { on: true }.contribution();
         [
             vec![contribution(Metadata), contribution(Tag("layer")), doorman()],
             vec![contribution(Tag("layer")), doorman(), contribution(Metadata)],
