@@ -8,10 +8,7 @@
 //! deeper than [`MAX_DEPTH`]. Unset plain references become `""` and are
 //! reported back so the caller can warn.
 //!
-//! [`variables`] and [`is_reference`] read a template by the same grammar,
-//! so [`substitute`] looks up no name that a successful [`variables`] left
-//! out. [`variables`] is the stricter of the two: it also refuses an error
-//! in a branch that [`substitute`] skips.
+//! [`variables`] and [`is_reference`] read a template by the same grammar.
 
 use std::collections::BTreeSet;
 
@@ -58,15 +55,12 @@ pub fn substitute(template: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -
     walk(template, 0, &mut Visit::Resolve { lookup, unset })
 }
 
-/// Every variable name `template` can read, in any branch.
-///
-/// The default, alternate and required-error texts are all read, whatever
-/// the env holds, so the set is the most any env makes [`substitute`] look up.
+/// Every variable name `template` can read, in any branch: the most [`substitute`] looks up under any env.
 ///
 /// # Errors
 ///
 /// Returns [`TemplateError::Invalid`] for a malformed `${` or too deep a nest in any branch,
-/// also in one [`substitute`] skips. Refuse the text then: [`substitute`] can still resolve it.
+/// also in one [`substitute`] skips.
 pub fn variables(template: &str) -> Result<BTreeSet<String>, TemplateError> {
     let mut names = BTreeSet::new();
     walk(template, 0, &mut Visit::Collect(&mut names))?;
@@ -74,15 +68,10 @@ pub fn variables(template: &str) -> Result<BTreeSet<String>, TemplateError> {
 }
 
 /// Whether `template` is one plain reference, `$NAME` or `${NAME}`, and nothing else.
-///
-/// Such a text resolves to exactly the variable's value, never to text it holds itself.
 #[must_use]
 pub fn is_reference(template: &str) -> bool {
-    let bytes = template.as_bytes();
-    let name = match bytes {
-        [b'$', b'{', .., b'}'] => &bytes[2..bytes.len() - 1],
-        [b'$', ..] => &bytes[1..],
-        _ => return false,
+    let ([b'$', b'{', name @ .., b'}'] | [b'$', name @ ..]) = template.as_bytes() else {
+        return false;
     };
     name.first().copied().is_some_and(is_name_start) && name_end(name, 0) == name.len()
 }
@@ -174,7 +163,7 @@ fn braced(
     }
 }
 
-/// Applies one operator; `arg` is walked only when it is used, or always when collecting.
+/// Applies one operator; `arg` is walked only when it is used.
 fn apply(name: &str, op: &str, arg: &str, depth: usize, visit: &mut Visit<'_, '_>) -> Result<String, TemplateError> {
     let lookup = match visit {
         Visit::Resolve { lookup, .. } => *lookup,
@@ -219,10 +208,7 @@ fn plain(name: &str, visit: &mut Visit<'_, '_>) -> String {
     }
 }
 
-/// Finds where the operator reference that opens `s` ends, on its first line.
-///
-/// That is the `}` closing the first `{`, with the byte after each `{`
-/// skipped; without one, the last `}` on the line.
+/// The `}` closing the first `{` on the first line of `s` (the byte after each `{` is skipped), else the last `}` on that line.
 fn closing_brace(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut open = 0_usize;

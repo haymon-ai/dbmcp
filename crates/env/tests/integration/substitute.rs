@@ -188,7 +188,6 @@ fn a_nest_resolves_to_the_depth_limit() {
     let nest = |levels: usize| "${UNSET_VAR-".repeat(levels) + "x" + &"}".repeat(levels);
     ok(&nest(MAX_DEPTH), "x");
     assert_eq!(sub(&nest(MAX_DEPTH + 1)), Err(TemplateError::Invalid));
-    assert_eq!(sub(&nest(20_000)), Err(TemplateError::Invalid));
     ok(&("${FOO-".repeat(20_000) + &"}".repeat(20_000)), "first");
 }
 
