@@ -34,7 +34,9 @@ pub trait Storage: Debug + Send + Sync + 'static {
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 
     /// How the config from the last [`Storage::load`] ended: at the start once
-    /// its sources built, then after each reload from a new load until one applies.
+    /// the transport listens, then after each reload from a new load until one applies.
+    ///
+    /// A start that fails, a failed bind included, never calls it.
     fn settled(&self, outcome: &ReloadOutcome) {
         let _ = outcome;
     }

@@ -150,7 +150,6 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     };
     let readable = fleet.readable(app.readiness);
     let mut reloader = Reloader::new(start, process, server.clone(), fleet);
-    reloader.started();
 
     // Installed before the transport starts, so a signal never takes the
     // OS default once a client can talk to the server.
@@ -306,6 +305,8 @@ struct Live {
 
 #[derive(Debug)]
 enum Step {
+    /// The transport listens; the storage has yet to hear that its first load serves.
+    Listening,
     /// The sources serve.
     Up,
     /// The transport drains its connections.
@@ -378,7 +379,7 @@ impl Starting {
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
             }
             Self::Building(start, seed, contributions) => match build(app, *start, *seed, contributions).await {
-                Ok(serving) => State::Live(Box::new(Live::up(serving))),
+                Ok(serving) => State::Live(Box::new(Live::listening(serving))),
                 Err(failed) => State::Ended(End::Failed(failed)),
             },
         })
@@ -439,6 +440,14 @@ impl Failed {
 }
 
 impl Live {
+    fn listening(serving: Serving) -> Self {
+        Self {
+            serving,
+            step: Step::Listening,
+        }
+    }
+
+    #[cfg(test)]
     fn up(serving: Serving) -> Self {
         Self {
             serving,
@@ -449,6 +458,7 @@ impl Live {
     /// The step as logged; private names, never a contract.
     fn name(&self) -> &'static str {
         match self.step {
+            Step::Listening => "listening",
             Step::Up => self.serving.reloader.name(),
             Step::Draining(_) => "draining",
             Step::Closing(_) => "closing",
@@ -458,7 +468,7 @@ impl Live {
     fn conditions(&self) -> Conditions {
         let reloader = &self.serving.reloader;
         match self.step {
-            Step::Up => reloader.conditions(),
+            Step::Listening | Step::Up => reloader.conditions(),
             Step::Draining(_) | Step::Closing(_) => Conditions {
                 degraded: reloader.degraded(),
                 ..Conditions::default()
@@ -473,6 +483,10 @@ impl Live {
     async fn step(&mut self) -> Option<Served> {
         let Self { serving, step } = self;
         let next = match step {
+            Step::Listening => {
+                serving.reloader.started();
+                Step::Up
+            }
             Step::Up => match serving.advance().await {
                 Some(stop) => serving.stop(stop),
                 None => Step::Up,
@@ -494,7 +508,7 @@ impl Live {
     fn recover(mut self: Box<Self>) -> State {
         let panicked = Err(ErrorKind::Panicked);
         let next = match std::mem::replace(&mut self.step, Step::Closing(Ok(()))) {
-            Step::Up => {
+            Step::Listening | Step::Up => {
                 self.serving.start_draining();
                 Step::Draining(panicked)
             }
@@ -510,7 +524,7 @@ impl Live {
 impl Step {
     const fn phase(&self) -> Phase {
         match self {
-            Self::Up => Phase::Serving,
+            Self::Listening | Self::Up => Phase::Serving,
             Self::Draining(_) | Self::Closing(_) => Phase::Stopping,
         }
     }
@@ -780,6 +794,14 @@ mod tests {
         sources: Vec<dbmcp_types::Source>,
         storage: Option<Box<dyn crate::storage::Storage>>,
     ) -> crate::reload::Start {
+        http_start_on(0, sources, storage)
+    }
+
+    fn http_start_on(
+        port: u16,
+        sources: Vec<dbmcp_types::Source>,
+        storage: Option<Box<dyn crate::storage::Storage>>,
+    ) -> crate::reload::Start {
         use dbmcp_types::{Config, Transport, http, telemetry};
 
         use crate::reload::Start;
@@ -790,7 +812,7 @@ mod tests {
             sources,
             http: Some(http::Config {
                 allow_unauthenticated: true,
-                ..http_config(0)
+                ..http_config(port)
             }),
             telemetry: Err(telemetry::Off::Mode),
             hotreload: storage.is_some(),
@@ -931,7 +953,7 @@ mod tests {
         }
     }
 
-    /// Panics as the build settles its first load.
+    /// Panics as its first load settles.
     #[derive(Debug)]
     struct PanickingSettle;
 
@@ -990,8 +1012,7 @@ mod tests {
             let mut app = match step {
                 "loading" => app.storage(PanickingLoad),
                 "checking" => app.extension(PanickingCheck),
-                "initialising" => app.extension(PanickingGuard),
-                _ => app.storage(PanickingSettle),
+                _ => app.extension(PanickingGuard),
             };
             let mut options = dbmcp_config::LoadOptions::default();
             options.environment = [
@@ -1012,11 +1033,9 @@ mod tests {
             ("loading stdio", 1),
             ("checking stdio", 1),
             ("initialising stdio", 1),
-            ("building stdio", 1),
             ("loading http", 0),
             ("checking http", 0),
             ("initialising http", 0),
-            ("building http", 0),
         ] {
             let stdout = answered_once(
                 "a_panicked_start_step_is_answered_to_a_stdio_client",
@@ -1179,6 +1198,40 @@ mod tests {
         start_failure(vec![unreachable("default")], Some(Box::new(storage))).await;
 
         assert!(settled.lock().expect("settled lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_port_is_taken_leaves_the_storage_unsettled() {
+        let taken = std::net::TcpListener::bind((dbmcp_types::http::Config::DEFAULT_HOST, 0)).expect("a free port");
+        let port = taken.local_addr().expect("bound").port();
+        let storage = Recording::default();
+        let settled = Arc::clone(&storage.0);
+        let start = http_start_on(port, vec![sqlite("default")], Some(Box::new(storage)));
+        let mut app = crate::App::new("dbmcp", "0.0.0");
+
+        let ended = tokio::time::timeout(Duration::from_secs(5), super::serve(&mut app, start, Seed::for_test()))
+            .await
+            .expect("fails before serving");
+
+        assert!(ended.is_err(), "the bind fails");
+        assert!(settled.lock().expect("settled lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_panic_as_the_first_load_settles_stops_what_listens() {
+        let host = dbmcp_types::http::Config::DEFAULT_HOST;
+        let free = std::net::TcpListener::bind((host, 0)).expect("a free port");
+        let port = free.local_addr().expect("bound").port();
+        drop(free);
+        let start = http_start_on(port, vec![sqlite("default")], Some(Box::new(PanickingSettle)));
+        let mut app = crate::App::new("dbmcp", "0.0.0");
+
+        let ended = tokio::time::timeout(Duration::from_secs(10), super::serve(&mut app, start, Seed::for_test()))
+            .await
+            .expect("serving ends once the storage panicked");
+
+        assert!(matches!(ended, Err(crate::error::ErrorKind::Panicked)), "{ended:?}");
+        std::net::TcpListener::bind((host, port)).expect("the transport let go of its port");
     }
 
     /// An in-memory SQLite source behind [`no_credentials`].
