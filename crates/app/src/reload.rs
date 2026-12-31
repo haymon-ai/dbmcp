@@ -777,11 +777,23 @@ pub(crate) mod tests {
             "the catalog is read again with the new variables"
         );
 
+        let applied = ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+            broken: vec!["two".to_owned()],
+        };
+        assert_eq!(*reloader.reloads().borrow(), Some(applied));
+
+        fake.holds(vec![listed("1", "one"), listed("2", "two")], 1);
+        reloader.reload().await.expect("reload applies");
+        reloader.fleet_mut().step().await;
+        assert_eq!(fake.names(), ["old", "new", "new"], "a broken source is checked again");
+        assert!(!reloader.fleet_mut().degraded(), "the source recovered");
+
         fake.asked();
         std::fs::write(&file, "# edited\ntransport: http\n").expect("edit config");
         reloader.reload().await.expect("reload applies");
         reloader.fleet_mut().step().await;
-        assert_eq!(fake.names(), ["old", "new"], "no entry depends on the change");
+        assert_eq!(fake.names(), ["old", "new", "new"], "no entry depends on the change");
         assert_eq!(fake.asked(), [1], "only the changes are read");
 
         std::fs::write(&env, "NAME=newer\n").expect("edit env file");
@@ -790,14 +802,9 @@ pub(crate) mod tests {
         reloader.fleet_mut().step().await;
         assert_eq!(
             fake.names(),
-            ["old", "new", "newer"],
+            ["old", "new", "new", "newer"],
             "a reload without news keeps the read that is due"
         );
-        let applied = ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: vec!["two".to_owned()],
-        };
-        assert_eq!(*reloader.reloads().borrow(), Some(applied));
 
         std::fs::write(&file, "transport: http\nprivacy:\n  model: /nonexistent/ner\n").expect("edit config");
         let refused = reloader.reload().await.expect_err("a restart could not load it either");

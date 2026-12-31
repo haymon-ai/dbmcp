@@ -20,8 +20,9 @@ pub trait Catalog: Send + Sync + 'static {
     ///
     /// `entries` checks one entry of settings; using it is optional.
     /// Also read again once a hotreload applied that changed `entries`, such as
-    /// a `${}` variable. Sources that depend on anything else, such as an
-    /// extension's section or a file, need [`Changes::Resync`] when it changes.
+    /// a `${}` variable, or while a source is broken. Sources that depend on
+    /// anything else, such as an extension's section or a file, need
+    /// [`Changes::Resync`] when it changes.
     fn snapshot<'a>(&'a self, entries: &'a Entries) -> BoxFuture<'a, Result<Snapshot, String>>;
 
     /// What changed after `since`; asked every second, so it must be cheap when nothing did.
@@ -60,7 +61,7 @@ pub enum Changes {
         /// The newest change it holds.
         upto: i64,
     },
-    /// The changes after `since` are not known: read the snapshot.
+    /// The changes after `since` are not known: read the snapshot, again until that succeeds.
     Resync,
 }
 
