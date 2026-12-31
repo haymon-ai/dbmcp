@@ -21,7 +21,7 @@ use dbmcp_types::{database, privacy};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rule {
     pub name: String,
-    /// Each listed column's keys, one per brace alternative, in bash order.
+    /// Each listed column's keys, one per brace alternative, in bash order; none when unknown.
     pub columns: Vec<Vec<Key>>,
     pub entity: Entity,
     /// The rule's operator; `None` inherits `privacy.operator`.
@@ -164,6 +164,43 @@ pub(crate) fn resolve(
     into_result(errors).map(|()| kept)
 }
 
+/// The problems that [`resolve`] finds on every backend.
+pub(crate) fn resolve_anywhere(
+    rules: &[Rule],
+    database: &database::Config,
+    operator: privacy::Operator,
+) -> Vec<Diagnostic> {
+    // A missing name is refused on some backends only, and would hide the repeats there.
+    let mut database = database.clone();
+    database.name.get_or_insert_default();
+    let mut found = choices::DB_BACKEND.iter().map(|&(_, backend)| {
+        database.backend = backend;
+        resolve(rules, &database, operator).err().unwrap_or_default()
+    });
+    let mut common = found.next().unwrap_or_default();
+    for other in found {
+        let other: Vec<String> = other.iter().map(|problem| problem.error.to_string()).collect();
+        common.retain(|problem| other.contains(&problem.error.to_string()));
+    }
+    common
+}
+
+/// Whether the four-part keys name catalogs that no one `PostgreSQL` database name matches.
+///
+/// Patterns that exclude each other go unnoticed without a plain catalog beside them.
+pub(crate) fn catalogs_clash(rules: &[Rule]) -> bool {
+    let catalogs: Vec<&Segment> = rules
+        .iter()
+        .flat_map(|rule| rule.columns.iter().flatten())
+        .filter_map(|key| match key {
+            Key::Full([catalog, ..]) => Some(catalog),
+            Key::Table(_) | Key::Schema(_) => None,
+        })
+        .collect();
+    let plain = catalogs.iter().find_map(|catalog| catalog.as_exact());
+    plain.is_some_and(|name| catalogs.iter().any(|catalog| !catalog.matches(name)))
+}
+
 /// Drops alternatives their own item repeats; reports items listed again.
 ///
 /// Across items, an equal key names the first earlier item holding it, once
@@ -302,6 +339,7 @@ fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
 fn key(node: &Node) -> Result<Vec<Key>, String> {
     let text = match node {
         Node::Str(text) => text,
+        Node::Unknown => return Ok(Vec::new()),
         // An unquoted `!`, `[`, `{` or `?` key is YAML syntax; a local tag may be the key itself.
         Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(registry::unsupported_tag(tag)),
         Node::Unsupported(_) => return Err("YAML tag; quote keys that start with !".into()),
@@ -332,6 +370,8 @@ fn entity(node: &Node) -> Result<Entity, String> {
         Node::Str(text) => text
             .parse()
             .map_err(|_| "unknown entity type; see the data types page".into()),
+        // A placeholder: no check reads it, and a source with unknown values is never served.
+        Node::Unknown => Ok(Entity::Url),
         Node::Unsupported(tag) => Err(registry::unsupported_tag(tag)),
         other => Err(unexpected("string", other)),
     }
@@ -340,7 +380,7 @@ fn entity(node: &Node) -> Result<Entity, String> {
 /// Casts a rule's operator like `privacy.operator`; `null` inherits it.
 fn operator(node: &Node) -> Result<Option<privacy::Operator>, String> {
     match node {
-        Node::Null => Ok(None),
+        Node::Null | Node::Unknown => Ok(None),
         Node::Str(text) => choices::PRIVACY_OPERATOR
             .iter()
             .find(|(name, _)| name == text)

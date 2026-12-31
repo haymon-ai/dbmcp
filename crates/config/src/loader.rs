@@ -167,6 +167,13 @@ impl Resolver<'_> {
         self.settings.get(setting).is_some()
     }
 
+    /// Whether it is set whatever value an unknown setting has.
+    ///
+    /// An empty value leaves an integer or boolean unset, but is an error at an enum.
+    fn is_set_everywhere(&self, setting: Setting) -> bool {
+        self.is_set(setting) || self.settings.is_unknown(setting) && matches!(setting.kind, Kind::Enum { .. })
+    }
+
     fn string(&self, setting: Setting) -> Option<String> {
         match self.settings.get(setting)? {
             Value::Text(text) => Some(text.clone()),
@@ -352,9 +359,13 @@ impl Resolver<'_> {
         let operator = self
             .enumeration(registry::PRIVACY_OPERATOR, choices::PRIVACY_OPERATOR)
             .unwrap_or(privacy::Config::DEFAULT_OPERATOR);
-        let (column_rules, rule_errors) = match rules::resolve(self.rules(), &database, operator) {
-            Ok(column_rules) => (column_rules, Vec::new()),
-            Err(errors) => (Vec::new(), errors),
+        let (column_rules, rule_errors) = if self.settings.is_unknown(registry::DB_BACKEND) {
+            (Vec::new(), rules::resolve_anywhere(self.rules(), &database, operator))
+        } else {
+            match rules::resolve(self.rules(), &database, operator) {
+                Ok(column_rules) => (column_rules, Vec::new()),
+                Err(errors) => (Vec::new(), errors),
+            }
         };
         let mode = self
             .enumeration(registry::PRIVACY_MODE, choices::PRIVACY_MODE)
@@ -373,7 +384,7 @@ impl Resolver<'_> {
         let ssh_set: Vec<Setting> = SETTINGS
             .iter()
             .copied()
-            .filter(|setting| setting.path.starts_with("ssh.") && self.is_set(*setting))
+            .filter(|setting| setting.path.starts_with("ssh.") && self.is_set_everywhere(*setting))
             .collect();
         let ssh = ssh_set.contains(&registry::SSH_HOST).then(|| self.ssh());
         if ssh.is_none() && !ssh_set.is_empty() {
@@ -507,7 +518,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn rules(&self) -> &[Rule] {
+    pub(crate) fn rules(&self) -> &[Rule] {
         match self.settings.get(registry::PRIVACY_RULES) {
             None => &[],
             Some(Value::Rules(rules)) => rules,

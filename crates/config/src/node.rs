@@ -23,6 +23,8 @@ pub(crate) enum Node {
     UInt(u64),
     Float(f64),
     Str(String),
+    /// Text that depends on a `${}` variable, in a check without variables.
+    Unknown,
     Seq(Vec<Spanned<Node>>),
     /// A mapping with string keys, in file order, each with its key's location.
     Map(IndexMap<String, (Location, Spanned<Node>)>),
@@ -38,7 +40,7 @@ impl Node {
             Self::Bool(_) => "boolean",
             Self::Int(_) | Self::UInt(_) => "integer",
             Self::Float(_) => "float",
-            Self::Str(_) => "string",
+            Self::Str(_) | Self::Unknown => "string",
             Self::Seq(_) => "sequence",
             Self::Map(_) => "mapping",
             Self::Unsupported(_) => "tagged value",

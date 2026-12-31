@@ -11,7 +11,7 @@
 //! `sources:` entries are checked from config files alone, then filled from the root's winners.
 //! When isolating, an invalid entry is left out, with its reasons in [`Settings::broken`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use dbmcp_env::{EnvFile, Layers};
@@ -47,6 +47,7 @@ impl InputError {
 pub(crate) struct Settings {
     values: HashMap<&'static str, Value>,
     sources: HashMap<&'static str, Source>,
+    unknown: HashSet<&'static str>,
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(SourceId, Settings)>,
     /// Why each entry left out of `entries` is invalid, by id; empty unless isolating.
@@ -56,6 +57,10 @@ pub(crate) struct Settings {
 impl Settings {
     pub(crate) fn get(&self, setting: Setting) -> Option<&Value> {
         self.values.get(setting.path)
+    }
+
+    pub(crate) fn is_unknown(&self, setting: Setting) -> bool {
+        self.unknown.contains(setting.path)
     }
 
     pub(crate) fn source(&self, setting: Setting) -> Option<&Source> {
@@ -87,6 +92,9 @@ impl Settings {
         errors: &mut Vec<InputError>,
     ) {
         for (raw, source, eligible) in candidates {
+            if matches!(raw, Raw::Node { node, .. } if *node == Node::Unknown) {
+                self.unknown.insert(path);
+            }
             match kind.check(raw, home) {
                 Ok(Some(value)) if eligible && !self.values.contains_key(path) => {
                     self.values.insert(path, value);

@@ -30,6 +30,13 @@ pub(crate) fn shared_port(earlier: &[Source], source: &Source) -> Option<Diagnos
 
 /// Leaves out the rules spanning sources.
 pub(crate) fn source(source: &Source) -> Vec<Diagnostic> {
+    let mut errors = rules(source);
+    errors.extend(super::files(source));
+    errors
+}
+
+/// The rules of [`source`] that give the same answer on every machine.
+pub(crate) fn rules(source: &Source) -> Vec<Diagnostic> {
     let mut errors = super::database(&source.database).err().unwrap_or_default();
     if let Some(section) = &source.ssh {
         if source.database.backend == database::Backend::Sqlite {

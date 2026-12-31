@@ -130,6 +130,9 @@ impl Kind {
     ///
     /// Returns `Ok(None)` for an unset value: YAML `null`, or empty text at
     /// an integer, boolean, list, or map.
+    ///
+    /// [`Node::Unknown`] reads as empty text, and as unset at an enum. A list
+    /// leaves out its unknown items, and is unset when it has no other.
     pub(crate) fn check(self, raw: Raw<'_>, home: Option<&Path>) -> Result<Option<Value>, String> {
         let node = match raw {
             Raw::Node { node, .. } => Some(node),
@@ -140,6 +143,8 @@ impl Kind {
             (_, Some(Node::Unsupported(tag))) => return Err(unsupported_tag(tag)),
             (Raw::Text(text) | Raw::EnvFile { text, .. }, _) => Some(text),
             (_, Some(Node::Str(text))) => Some(text.as_str()),
+            (_, Some(Node::Unknown)) if matches!(self, Self::Enum { .. }) => return Ok(None),
+            (_, Some(Node::Unknown)) => Some(""),
             _ => None,
         };
         if text == Some("") && matches!(self, Self::Int { .. } | Self::Bool | Self::List { .. } | Self::Map) {
@@ -199,12 +204,14 @@ impl Kind {
                 _ => return Err(format!("expected mapping or string, found {}", found())),
             },
             Self::List { choices } => {
-                let items: Vec<&str> = match (node, text) {
+                let items: Vec<(usize, &str)> = match (node, text) {
+                    (Some(Node::Seq(items)), _) if !items.is_empty() && items.iter().all(unknown) => return Ok(None),
                     (Some(Node::Seq(items)), _) => items
                         .iter()
                         .enumerate()
+                        .filter(|(_, item)| !unknown(item))
                         .map(|(i, item)| match &item.value {
-                            Node::Str(text) => Ok(text.as_str()),
+                            Node::Str(text) => Ok((i, text.as_str())),
                             Node::Unsupported(tag) => Err(format!("item {i}: {}", unsupported_tag(tag))),
                             other => Err(format!("item {i}: expected string, found {}", other.kind())),
                         })
@@ -214,20 +221,24 @@ impl Kind {
                         if items.iter().any(|item| item.is_empty()) {
                             return Err("empty item in comma-separated list".into());
                         }
-                        items
+                        items.into_iter().enumerate().collect()
                     }
                     _ => return Err(format!("expected string or sequence, found {}", found())),
                 };
                 if let Some(choices) = choices {
-                    for (i, item) in items.iter().enumerate() {
+                    for (i, item) in &items {
                         choose(choices, item).map_err(|reason| format!("item {i}: {reason}"))?;
                     }
                 }
-                Value::List(items.into_iter().map(str::to_owned).collect())
+                Value::List(items.into_iter().map(|(_, item)| item.to_owned()).collect())
             }
         };
         Ok(Some(value))
     }
+}
+
+fn unknown(node: &Spanned<Node>) -> bool {
+    node.value == Node::Unknown
 }
 
 /// Errors name the entry's position, never its key or value.

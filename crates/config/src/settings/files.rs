@@ -56,7 +56,7 @@ impl ConfigFiles {
                 errors: vec![format!("{}:{}", path.display(), node::problem(&error))],
                 path: path.clone(),
             })?;
-            let outcome = interpolate::interpolate(&mut tree, Some(&path), lookup);
+            let outcome = interpolate::interpolate(&mut tree, Some(&path), Some(lookup));
             warnings.extend(outcome.warnings);
             if outcome.errors.iter().any(|error| !own(key(error))) {
                 return Err(LoadErrorKind::Interpolate {

@@ -22,14 +22,21 @@ pub(crate) struct Outcome {
 }
 
 /// `file` is where `root` was read from; a value without a line gets no location.
-pub(crate) fn interpolate(root: &mut SpannedNode, file: Option<&Path>, lookup: Lookup<'_>) -> Outcome {
+///
+/// Without a `lookup`, a value that depends on a variable not [`reserved`] becomes [`Node::Unknown`].
+pub(crate) fn interpolate(root: &mut SpannedNode, file: Option<&Path>, lookup: Option<Lookup<'_>>) -> Outcome {
     let mut outcome = Outcome::default();
     walk(root, "", file, lookup, &mut outcome);
     outcome.errors.sort_by(|a, b| a.path.cmp(&b.path));
     outcome
 }
 
-fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<'_>, outcome: &mut Outcome) {
+/// Whether an entry checked on its own never sees the variable, even when it is set.
+pub(crate) fn reserved(name: &str) -> bool {
+    name.starts_with("DBMCP_")
+}
+
+fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Option<Lookup<'_>>, outcome: &mut Outcome) {
     let at = || match (file, node.referenced) {
         (None, _) | (_, Location::UNKNOWN) => None,
         (Some(file), location) => Some(Source::File {
@@ -41,8 +48,12 @@ fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<
     match &mut node.value {
         Node::Str(text) => {
             let mut unset = Vec::new();
-            match dbmcp_env::substitute(text, lookup, &mut unset) {
-                Ok(value) => *text = value,
+            let value = match lookup {
+                Some(lookup) => dbmcp_env::substitute(text, lookup, &mut unset).map(Some),
+                None => dbmcp_env::literal(text, &reserved),
+            };
+            match value {
+                Ok(value) => node.value = value.map_or(Node::Unknown, Node::Str),
                 Err(error) => outcome.errors.push(failed(&error, path).about(path).located(at())),
             }
             let unset = unset
@@ -65,7 +76,13 @@ fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<
                 walk(value, &child, file, lookup, outcome);
             }
         }
-        Node::Null | Node::Bool(_) | Node::Int(_) | Node::UInt(_) | Node::Float(_) | Node::Unsupported(_) => {}
+        Node::Null
+        | Node::Bool(_)
+        | Node::Int(_)
+        | Node::UInt(_)
+        | Node::Float(_)
+        | Node::Unknown
+        | Node::Unsupported(_) => {}
     }
 }
 
@@ -115,7 +132,7 @@ mod tests {
         let mut root =
             node::parse("database:\n  host: ${HOST}\n  port: ${PORT}\nhttp:\n  allowed_hosts: [\"$HOST\", x]\n")
                 .expect("valid yaml");
-        let outcome = interpolate(&mut root, None, &env);
+        let outcome = interpolate(&mut root, None, Some(&env));
         assert!(outcome.errors.is_empty() && outcome.warnings.is_empty(), "{outcome:?}");
         assert_eq!(get(&root, &["database", "host"]), &Node::Str("db.internal".into()));
         assert_eq!(get(&root, &["database", "port"]), &Node::Str("5432".into()));
@@ -128,7 +145,7 @@ mod tests {
     #[test]
     fn keys_are_never_substituted() {
         let mut root = node::parse("${HOST}: 1\n").expect("valid yaml");
-        interpolate(&mut root, None, &env);
+        interpolate(&mut root, None, Some(&env));
         assert_eq!(get(&root, &["${HOST}"]), &Node::Int(1));
     }
 
@@ -136,7 +153,7 @@ mod tests {
     fn errors_are_collected_sorted_by_path_without_values() {
         let mut root =
             node::parse("ssh:\n  host: ${A:?need A}\ndatabase:\n  password: \"s3cret${\"\n").expect("valid yaml");
-        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), &env);
+        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), Some(&env));
         let messages: Vec<String> = outcome.errors.iter().map(ToString::to_string).collect();
         assert_eq!(
             messages,
@@ -161,7 +178,7 @@ mod tests {
     #[test]
     fn the_text_of_a_required_reference_stays_out_of_the_value_free_form() {
         let mut root = node::parse("database:\n  password: \"abc${X?MARKER}\"\n").expect("valid yaml");
-        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), &env);
+        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), Some(&env));
         let [problem] = outcome.errors.as_slice() else {
             panic!("one error: {outcome:?}");
         };
@@ -183,7 +200,7 @@ mod tests {
     #[test]
     fn unset_variables_warn_and_become_empty() {
         let mut root = node::parse("database:\n  user: ${NOPE}\n").expect("valid yaml");
-        let outcome = interpolate(&mut root, None, &env);
+        let outcome = interpolate(&mut root, None, Some(&env));
         assert_eq!(get(&root, &["database", "user"]), &Node::Str(String::new()));
         let [warning] = outcome.warnings.as_slice() else {
             panic!("one warning: {outcome:?}");

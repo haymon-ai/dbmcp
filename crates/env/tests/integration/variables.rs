@@ -1,8 +1,8 @@
-//! `variables` and `is_reference`: the names a template reads, by the grammar `substitute` resolves.
+//! `variables`, `is_reference` and `literal`: what a template reads, by the grammar `substitute` resolves.
 
 use std::collections::BTreeSet;
 
-use dbmcp_env::{MAX_DEPTH, TemplateError, is_reference, substitute, variables};
+use dbmcp_env::{MAX_DEPTH, TemplateError, is_reference, literal, substitute, variables};
 
 #[track_caller]
 fn names(template: &str) -> Vec<String> {
@@ -92,4 +92,61 @@ fn an_error_in_a_branch_substitute_skips_is_refused() {
         substitute(template, &lookup, &mut Vec::new()).as_deref(),
         Ok("secretallowed")
     );
+}
+
+#[test]
+fn literal_is_the_text_every_env_gives() {
+    for (template, text) in [
+        ("", ""),
+        ("plain", "plain"),
+        ("a$$b", "a$b"),
+        ("$${X}", "${X}"),
+        ("5$", "5$"),
+    ] {
+        assert_eq!(literal(template, &|_| false), Ok(Some(text.to_owned())), "{template}");
+    }
+    for template in ["$X", "a${X}", "${X:-b}", "${X:?set it}", "$$${X+b}"] {
+        assert_eq!(literal(template, &|_| false), Ok(None), "{template}");
+    }
+}
+
+#[test]
+fn literal_refuses_only_what_every_env_refuses() {
+    for template in ["${", "a${1}", "${X}${"] {
+        assert_eq!(literal(template, &|_| false), Err(TemplateError::Invalid), "{template}");
+    }
+    // A set variable skips the malformed default.
+    let template = "${X:-${1}}";
+    assert_eq!(
+        substitute(template, &|_| Some("x".into()), &mut Vec::new()),
+        Ok("x".into())
+    );
+    assert_eq!(literal(template, &|_| false), Ok(None));
+}
+
+#[test]
+fn literal_resolves_the_names_that_are_never_set() {
+    let literal = |template| literal(template, &|name| name.starts_with("NO_"));
+    for (template, text) in [
+        ("a${NO_X}$NO_Y", "a"),
+        ("${NO_X:-b}", "b"),
+        ("${NO_X-${NO_Y-c}}", "c"),
+        ("${NO_X:+${A}}", ""),
+    ] {
+        assert_eq!(literal(template), Ok(Some(text.to_owned())), "{template}");
+    }
+    for template in ["${NO_X}${A}", "${NO_X:-${A}}", "${A:-${NO_X?}}"] {
+        assert_eq!(literal(template), Ok(None), "{template}");
+    }
+    for template in ["${NO_X:?set it}", "${A}${NO_X?set it}"] {
+        assert_eq!(
+            literal(template),
+            Err(TemplateError::MissingRequired {
+                name: "NO_X".into(),
+                reason: "set it".into()
+            }),
+            "{template}"
+        );
+    }
+    assert_eq!(literal("${NO_X:-${}"), Err(TemplateError::Invalid));
 }

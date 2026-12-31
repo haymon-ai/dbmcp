@@ -25,11 +25,6 @@ pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
                 .missing(&[registry::SSH_PASSWORD, registry::SSH_KEY]),
         );
     }
-    if let Some(key) = &config.key
-        && !key.is_file()
-    {
-        errors.push(Diagnostic::new(ConfigError::FileNotFound(registry::SSH_KEY.path)).involving(&[registry::SSH_KEY]));
-    }
     if config.key_passphrase.is_some() && config.key.is_none() {
         errors.push(
             Diagnostic::new(ConfigError::SshKeyPassphraseWithoutKey)
@@ -105,27 +100,6 @@ pub(crate) mod tests {
             ..ssh_config()
         };
         assert_eq!(errors_of(&config), [ConfigError::MissingSshAuth.to_string()]);
-    }
-
-    #[test]
-    fn validate_rejects_missing_key_file() {
-        let config = ssh::Config {
-            key: Some(PathBuf::from("/nonexistent/id_ed25519")),
-            ..ssh_config()
-        };
-        let errors = super::ssh(&config).expect_err("must fail");
-        assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].to_string(), "ssh.key: file not found");
-    }
-
-    #[test]
-    fn validate_rejects_key_path_that_is_a_directory() {
-        let config = ssh::Config {
-            key: Some(std::env::temp_dir()),
-            ..ssh_config()
-        };
-        let errors = super::ssh(&config).expect_err("must fail");
-        assert_matches!(&errors[0].error, ConfigError::FileNotFound(_));
     }
 
     #[test]
