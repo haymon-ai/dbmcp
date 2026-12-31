@@ -87,7 +87,7 @@ enum State {
 enum Input<T> {
     /// A check of the watched files: their new contents, or `None` when unchanged.
     Checked(Option<Watched>),
-    /// The storage may have changed.
+    /// The storage has a new revision.
     Storage,
     /// The fleet's status may have changed.
     Status,
@@ -600,7 +600,6 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use dbmcp_config::{Configuration, Document, LoadOptions, Sections, load, load_with};
@@ -610,6 +609,7 @@ pub(crate) mod tests {
     use dbmcp_testing::log::Capture;
     use dbmcp_testing::net::{free_port, is_free};
     use dbmcp_types::{Config, LogLevel};
+    use futures_util::FutureExt as _;
     use rmcp::model::Implementation;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -629,6 +629,7 @@ pub(crate) mod tests {
     use crate::phase::Conditions;
     use crate::sources::Remounted;
     use crate::sources::tests::{call, http_config, keys, tools};
+    use crate::storage::tests::{Polled, digest, stored};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     pub(crate) const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -647,7 +648,7 @@ pub(crate) mod tests {
                 sections: Sections::default(),
                 extensions: Vec::new(),
                 watched: Watched::new(&[]),
-                stored: Stored::new(None, Vec::new()),
+                stored: Stored::new(None, Vec::new(), None),
             }
         }
     }
@@ -819,8 +820,8 @@ pub(crate) mod tests {
 
     /// Adds `storage`, as after a start that applied its documents.
     fn store(reloader: &mut Reloader, storage: impl Storage) {
-        reloader.start.stored = Stored::new(Some(Box::new(storage)), Vec::new());
-        reloader.start.stored.settled(&APPLIED);
+        let revision = storage.revision().now_or_never().expect("ready").ok();
+        reloader.start.stored = stored(storage, revision);
     }
 
     /// Sleeps `period` on the paused clock, then real time: SQLite connects on its own thread.
@@ -1626,8 +1627,9 @@ pub(crate) mod tests {
             Box::pin(async move { stored.ok_or_else(|| "store unreachable".to_owned()) })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(async move { self.0.changed().await.is_ok() })
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            let revision = digest(self.0.borrow().as_deref());
+            Box::pin(async move { Ok(revision) })
         }
     }
 
@@ -1722,21 +1724,6 @@ pub(crate) mod tests {
         assert_eq!(*reloads.borrow(), Some(APPLIED));
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
         stop.cancel();
-    }
-
-    /// Storage that never changes, counting its `changed` calls.
-    #[derive(Debug, Default)]
-    struct Pending(Arc<AtomicUsize>);
-
-    impl Storage for Pending {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Box::pin(std::future::pending())
-        }
     }
 
     /// Writes `yaml` to the config file and returns what a check reads.
@@ -1993,9 +1980,10 @@ pub(crate) mod tests {
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
-        let documents = watch::Sender::new(Vec::new());
-        store(&mut reloader, documents.subscribe());
-        documents.send_replace(vec![Document::new("settings", "log_level: info\n")]);
+        let storage = Polled::at(1);
+        store(&mut reloader, storage.clone());
+        storage.set(Ok(2));
+        storage.wake.notify_one();
         let mut ticks = ticked().await;
 
         tokio::select! {
@@ -2012,25 +2000,25 @@ pub(crate) mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn each_wait_asks_the_storage_again() {
+    async fn file_checks_do_not_hold_back_the_storage_poll() {
         let Fixture {
             dir: _dir,
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
-        let storage = Pending::default();
-        let calls = Arc::clone(&storage.0);
-        store(&mut reloader, storage);
+        let storage = Polled::at(0);
+        store(&mut reloader, storage.clone());
+        let before = storage.reads();
         let mut ticks = ticked().await;
 
-        for _ in 0..2 {
+        for _ in 0..3 {
             let input = reloader
                 .wait(Some(&mut ticks), false, std::future::pending::<()>())
                 .await;
             assert!(matches!(input, Input::Checked(None)), "{input:?}");
         }
 
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(storage.reads() > before, "the revision is polled between file checks");
     }
 
     #[tokio::test]
@@ -2043,10 +2031,11 @@ pub(crate) mod tests {
         assert!(fixture.reloader.degraded());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn only_a_failed_load_degrades_and_only_a_good_one_ends_it() {
         let sender = watch::Sender::new(Some(Vec::new()));
-        let mut stored = Stored::new(Some(Box::new(Flaky(sender.subscribe()))), Vec::new());
+        let revision = Some(digest(Some(&[])));
+        let mut stored = Stored::new(Some(Box::new(Flaky(sender.subscribe()))), Vec::new(), revision);
 
         sender.send_replace(None);
         stored.changed().await;
@@ -2061,7 +2050,7 @@ pub(crate) mod tests {
         assert!(!stored.degraded());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_reload_after_a_failed_storage_load_loads_it_again() {
         let Fixture {
             dir: _dir,
@@ -2069,7 +2058,7 @@ pub(crate) mod tests {
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
-        let stored = watch::Sender::new(None);
+        let stored = watch::Sender::new(Some(Vec::new()));
         store(&mut reloader, Flaky(stored.subscribe()));
         stored.send_replace(None);
         reloader.start.stored.changed().await;
@@ -2111,8 +2100,8 @@ pub(crate) mod tests {
             self.documents.load()
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Storage::changed(&mut self.documents)
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            self.documents.revision()
         }
 
         fn settled(&self, outcome: &ReloadOutcome) {
@@ -2311,7 +2300,7 @@ pub(crate) mod tests {
         let (log, stop) = watch_logged(reloader);
 
         stored.send_replace(None);
-        tokio::time::sleep(INTERVAL / 2).await;
+        tokio::time::sleep(INTERVAL + INTERVAL / 2).await;
 
         let text = log.text();
         assert!(text.contains(r#"outcome="refused""#), "{text}");

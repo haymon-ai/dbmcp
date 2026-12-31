@@ -57,6 +57,9 @@ pub struct App {
 
     pub(crate) storage: Option<Box<dyn Storage>>,
 
+    /// Read before the storage's first load; a start on the fallback keeps it.
+    revision: Option<i64>,
+
     catalog: Option<Attached>,
 
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
@@ -74,6 +77,7 @@ impl App {
             description: None,
             homepage: None,
             storage: None,
+            revision: None,
             catalog: None,
             extensions: Vec::new(),
             status: watch::Sender::new(Status::STARTING),
@@ -272,6 +276,8 @@ impl App {
         if left.is_none()
             && let Some(storage) = &self.storage
         {
+            // Before the load, so a change during it is seen at the next poll.
+            self.revision = storage.revision().await.ok();
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
         let documents = std::mem::take(&mut options.documents);
@@ -378,7 +384,7 @@ impl App {
             sections,
             extensions: std::mem::take(&mut self.extensions),
             watched,
-            stored: Stored::new(self.storage.take(), documents).fell_back(left),
+            stored: Stored::new(self.storage.take(), documents, self.revision).fell_back(left),
         };
         Ok((start, seed, contributions))
     }
@@ -698,9 +704,37 @@ mod tests {
             Box::pin(async { Err("store unreachable".to_owned()) })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(async { false })
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            Box::pin(async { Err("store unreachable".to_owned()) })
         }
+    }
+
+    /// Records the order of its `revision` and `load` calls.
+    #[derive(Debug, Default)]
+    struct Ordered(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Storage for Ordered {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            self.0.lock().expect("calls lock").push("load");
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            self.0.lock().expect("calls lock").push("revision");
+            Box::pin(async { Ok(1) })
+        }
+    }
+
+    #[test]
+    fn a_start_reads_the_revision_before_the_documents() {
+        let storage = Ordered::default();
+        let calls = Arc::clone(&storage.0);
+        let mut app = app().storage(storage);
+
+        let start = start(&mut app, "").expect("starts");
+
+        assert_eq!(*calls.lock().expect("calls lock"), ["revision", "load"]);
+        assert_eq!(start.stored.revision(), Some(1));
     }
 
     #[test]
