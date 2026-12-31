@@ -1,7 +1,6 @@
 //! [`App`] and its entry points.
 
-use std::any::{TypeId, type_name};
-use std::collections::HashSet;
+use std::any::type_name;
 use std::fmt;
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
@@ -65,8 +64,6 @@ pub struct App {
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     extensions: Vec<Box<dyn Plugged>>,
 
-    plugged: HashSet<TypeId>,
-
     pub(crate) status: watch::Sender<Status>,
 }
 
@@ -82,7 +79,6 @@ impl App {
             catalog: None,
             readiness: Readiness::default(),
             extensions: Vec::new(),
-            plugged: HashSet::new(),
             status: watch::Sender::new(Status::STARTING),
         }
     }
@@ -130,10 +126,10 @@ impl App {
     ///
     /// Panics if an extension of the same type is plugged in already.
     pub fn extension<E: Extension>(mut self, extension: E) -> Self {
+        let name = type_name::<E>();
         assert!(
-            self.plugged.insert(TypeId::of::<E>()),
-            "`{}` is plugged in twice",
-            type_name::<E>()
+            self.extensions.iter().all(|plugged| plugged.name() != name),
+            "`{name}` is plugged in twice"
         );
         self.extensions.push(extension::plug(extension));
         self
