@@ -15,16 +15,14 @@
 
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_config::{Broken, LoadOptions};
 use dbmcp_mcp::Server;
-use dbmcp_policy::Process;
 use dbmcp_telemetry::{ExitReason, Telemetry};
-use dbmcp_types::{Config, Transport, privacy};
+use dbmcp_types::{Config, Transport};
 use futures_util::FutureExt as _;
 use rmcp::model::Implementation;
 use tokio::sync::{oneshot, watch};
@@ -43,6 +41,7 @@ use crate::metrics::Metrics;
 use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
 use crate::reload::{self, Reloader, Start, blocking};
+use crate::spare::Spare;
 use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -98,8 +97,7 @@ async fn serve(app: &mut App, start: Start, seed: Seed) -> Result<(), ErrorKind>
 pub(crate) struct Seed {
     pub(crate) feed: Option<Feed>,
     pub(crate) broken: Vec<Broken>,
-    /// An extra model to load, which a broken or later source may need.
-    pub(crate) model: Option<PathBuf>,
+    pub(crate) spare: Spare,
     /// Closed once no extension holds an [`Announcer`](crate::Announcer).
     pub(crate) tool_changes: watch::Receiver<()>,
 }
@@ -118,26 +116,11 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     let Seed {
         feed,
         broken,
-        model,
+        spare,
         tool_changes,
     } = seed;
-    let cataloged = feed.is_some();
     let configured = Arc::clone(&config);
-    let load = move || {
-        let spare = privacy::Config {
-            model,
-            ..privacy::Config::default()
-        };
-        let sources = || configured.sources.iter().filter_map(|source| source.privacy.as_ref());
-        Process::new(sources().chain([&spare])).or_else(|error| {
-            if cataloged {
-                return Err(error);
-            }
-            let process = Process::new(sources())?;
-            warn!("a broken source may need a restart once fixed: {error}");
-            Ok(process)
-        })
-    };
+    let load = move || spare.load(configured.sources.iter().filter_map(|source| source.privacy.as_ref()));
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),
         Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
@@ -705,7 +688,7 @@ mod tests {
     use dbmcp_mcp::Outcome;
     use dbmcp_sql::ErrorKind;
 
-    use super::Seed;
+    use super::{Seed, Spare};
     use crate::ReloadOutcome;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
     use crate::storage::{BoxFuture, Storage};
@@ -716,7 +699,7 @@ mod tests {
             Self {
                 feed: None,
                 broken: Vec::new(),
-                model: None,
+                spare: Spare::None,
                 tool_changes: tokio::sync::watch::Sender::new(()).subscribe(),
             }
         }

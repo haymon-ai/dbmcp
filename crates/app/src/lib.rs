@@ -26,6 +26,7 @@ mod phase;
 mod probe;
 mod reload;
 mod sources;
+mod spare;
 mod stdio;
 mod storage;
 
