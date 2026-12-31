@@ -428,7 +428,7 @@ mod tests {
             (
                 "sales",
                 json!({"privacy": {"key": "s3cret"}}),
-                "privacy.key must be at least 32 bytes, got 6",
+                "privacy.key must be at least 32 bytes",
             ),
             (
                 "sales",
@@ -595,7 +595,7 @@ mod tests {
         let error = Fixture::new()
             .check_with(&json!({}), &[("privacy.key", "s3cret")])
             .expect_err("short key");
-        assert_eq!(error, "privacy.key must be at least 32 bytes, got 6");
+        assert_eq!(error, "privacy.key must be at least 32 bytes");
     }
 
     #[test]
@@ -662,6 +662,27 @@ mod tests {
             if let Err(reasons) = fixture.check(&entry) {
                 assert!(!reasons.contains("s3cret"), "{reasons}");
             }
+        }
+    }
+
+    #[test]
+    fn a_number_or_length_from_a_variable_stays_out_of_every_reason() {
+        let fixture = Fixture::new().env("NUMBER", "4711").env("SHORT", "s3cret");
+        for (entry, expected) in [
+            (
+                json!({"database": {"query_timeout": 9999, "max_query_timeout": "${NUMBER}"}}),
+                "database.max_query_timeout must not be below database.query_timeout",
+            ),
+            (
+                json!({"database": {"query_timeout": "${NUMBER}", "max_query_timeout": 1}}),
+                "database.max_query_timeout must not be below database.query_timeout",
+            ),
+            (
+                json!({"privacy": {"key": "${SHORT}"}}),
+                "privacy.key must be at least 32 bytes",
+            ),
+        ] {
+            assert_eq!(fixture.check(&entry).expect_err("refused"), expected, "{entry}");
         }
     }
 

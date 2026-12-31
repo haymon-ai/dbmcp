@@ -21,13 +21,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
         if config.query_timeout == 0 {
             errors.push(Diagnostic::new(ConfigError::MaxQueryTimeoutWithoutTimeout).involving(involving));
         } else if config.max_query_timeout < config.query_timeout {
-            errors.push(
-                Diagnostic::new(ConfigError::MaxQueryTimeoutBelowTimeout(
-                    config.max_query_timeout,
-                    config.query_timeout,
-                ))
-                .involving(involving),
-            );
+            errors.push(Diagnostic::new(ConfigError::MaxQueryTimeoutBelowTimeout).involving(involving));
         }
     }
 
@@ -76,7 +70,7 @@ pub(crate) mod tests {
         let errors = super::database(&config(0, 60)).expect_err("cap without a timeout");
         assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutWithoutTimeout);
         let errors = super::database(&config(30, 10)).expect_err("cap below the timeout");
-        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutBelowTimeout(10, 30));
+        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutBelowTimeout);
     }
 
     #[test]

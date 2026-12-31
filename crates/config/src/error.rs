@@ -21,8 +21,9 @@ pub enum ConfigError {
     #[error("database.max_query_timeout requires database.query_timeout to be set above 0")]
     MaxQueryTimeoutWithoutTimeout,
 
-    #[error("database.max_query_timeout ({0}) must not be below database.query_timeout ({1})")]
-    MaxQueryTimeoutBelowTimeout(u64, u64),
+    /// Names only the settings: a timeout can be the value of a variable.
+    #[error("database.max_query_timeout must not be below database.query_timeout")]
+    MaxQueryTimeoutBelowTimeout,
 
     #[error(
         "database.host: PGHOSTADDR in the environment would override this host name; unset it or use an IP address"
@@ -57,8 +58,9 @@ pub enum ConfigError {
     #[error("privacy.key must not be empty when set")]
     EmptyPrivacyKey,
 
-    #[error("privacy.key must be at least 32 bytes, got {0}")]
-    PrivacyKeyTooShort(usize),
+    /// Leaves out the length found, which would tell something about the secret.
+    #[error("privacy.key must be at least 32 bytes")]
+    PrivacyKeyTooShort,
 
     #[error("privacy.rules: {rule}: columns: {items}: catalog segment must be {expected} on {backend}")]
     PrivacyRuleCatalog {
