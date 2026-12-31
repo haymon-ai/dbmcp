@@ -383,7 +383,7 @@ impl Extension for Console {
             .route("/console/probe", post(probe))
     }
 
-    async fn close(&self) {
+    async fn close(&self, _: tokio::time::Instant) {
         // Nothing but the app waits for this write.
         tokio::time::sleep(Duration::from_millis(200)).await;
         let lines = self.trail.lines.lock().expect("trail lock").join("\n");

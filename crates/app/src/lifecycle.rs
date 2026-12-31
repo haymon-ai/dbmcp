@@ -2004,7 +2004,7 @@ mod tests {
         impl Extension for Closer {
             type Config = ();
 
-            async fn close(&self) {
+            async fn close(&self, _: Instant) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 self.closed.fetch_add(1, Ordering::SeqCst);
                 match self.ending {
@@ -2066,6 +2066,64 @@ mod tests {
             assert!(ended.is_ok(), "{ended:?}");
             assert_eq!(closed.load(Ordering::SeqCst), 3, "each closes");
             assert_eq!(stopped.elapsed().as_secs(), 3, "the hanging one is cut off");
+        }
+
+        /// Keeps the deadline it gets, then works until just before it.
+        #[derive(Debug)]
+        struct Diligent(Arc<Mutex<Option<Instant>>>);
+
+        impl Extension for Diligent {
+            type Config = ();
+
+            async fn close(&self, deadline: Instant) {
+                *self.0.lock().expect("deadline lock") = Some(deadline);
+                tokio::time::sleep_until(deadline - Duration::from_millis(10)).await;
+                *self.0.lock().expect("deadline lock") = None;
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_extension_may_work_until_the_deadline_it_gets() {
+            let (mut live, stop) = quiet(None).await;
+            let kept = Arc::default();
+            live.serving.contributions = Arc::new([contribution(Diligent(Arc::clone(&kept)))].into_iter().collect());
+            stop.cancel();
+            let stopped = Instant::now();
+
+            let ended = drive_to_end(live).await;
+
+            assert!(ended.is_ok(), "{ended:?}");
+            assert!(
+                kept.lock().expect("deadline lock").is_none(),
+                "it finished before the deadline"
+            );
+            assert_eq!(stopped.elapsed(), Duration::from_secs(3) - Duration::from_millis(10));
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn the_deadline_is_three_seconds_after_closing_began() {
+            #[derive(Debug)]
+            struct Keeps(Arc<Mutex<Option<Instant>>>);
+
+            impl Extension for Keeps {
+                type Config = ();
+
+                async fn close(&self, deadline: Instant) {
+                    *self.0.lock().expect("deadline lock") = Some(deadline);
+                }
+            }
+
+            let (mut live, stop) = quiet(None).await;
+            let kept = Arc::default();
+            live.serving.contributions = Arc::new([contribution(Keeps(Arc::clone(&kept)))].into_iter().collect());
+            stop.cancel();
+            let stopped = Instant::now();
+
+            let ended = drive_to_end(live).await;
+
+            assert!(ended.is_ok(), "{ended:?}");
+            let deadline = kept.lock().expect("deadline lock").expect("close ran");
+            assert_eq!(deadline - stopped, Duration::from_secs(3));
         }
 
         /// A source that panics as its pools close.
@@ -2157,7 +2215,7 @@ mod tests {
         impl Extension for Closing {
             type Config = ();
 
-            async fn close(&self) {
+            async fn close(&self, _: Instant) {
                 self.0.lock().expect("events lock").push("close");
             }
         }

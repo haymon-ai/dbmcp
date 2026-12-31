@@ -12,7 +12,7 @@ mod server;
 pub mod tool;
 pub mod validate;
 
-pub use guard::{CallGuard, Check, Decision, Verdict};
+pub use guard::{CallGuard, Check, Decision, GUARD_TIMEOUT, Verdict};
 pub use observer::{Before, Call, CallId, CallObserver, CallRecord, Facts, Refusal, Statement};
 pub use outcome::Outcome;
 pub use server::{Mount, Provider, RemountError, Removed, Server, Slot, Unopened};

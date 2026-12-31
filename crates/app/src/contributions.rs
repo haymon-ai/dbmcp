@@ -107,7 +107,7 @@ impl Contributions {
         let closing = self.0.iter().map(|contribution| {
             let name = contribution.name;
             let hooks = Arc::clone(&contribution.hooks);
-            let closed = tokio::spawn(async move { hooks.close().await });
+            let closed = tokio::spawn(async move { hooks.close(deadline).await });
             async move {
                 match timeout_at(deadline, closed).await {
                     Ok(Ok(())) => {}
