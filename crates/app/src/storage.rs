@@ -30,7 +30,9 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// The stored YAML's version; asked every two seconds, so it must be cheap.
     ///
     /// Compared for equality only: any other value, a smaller one too, loads the
-    /// YAML again. A value that never changes never reloads.
+    /// YAML again. A value that never changes never reloads. The app drops the
+    /// future at each file check, so a read that takes two seconds or more
+    /// never finishes and the change is never seen.
     ///
     /// # Errors
     ///
