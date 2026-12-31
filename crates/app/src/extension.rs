@@ -215,8 +215,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     /// [`Plugged::check`] without keeping the sections.
     fn checker(&self) -> Checker;
 
-    /// Takes and keeps the extension's sections; returns whether they authenticate.
-    fn check(&mut self, sections: &Sections) -> Result<bool, String>;
+    /// Takes and keeps the extension's sections.
+    fn check(&mut self, sections: &Sections) -> Result<(), String>;
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>>;
 
@@ -253,11 +253,11 @@ impl<T: Extension> Plugged for Plug<T> {
         |sections| sections.take::<T::Config>().map(|config| T::authenticates(&config))
     }
 
-    fn check(&mut self, sections: &Sections) -> Result<bool, String> {
+    fn check(&mut self, sections: &Sections) -> Result<(), String> {
         let config = sections.take::<T::Config>()?;
         self.authenticates = T::authenticates(&config);
         self.config = Some(config);
-        Ok(self.authenticates)
+        Ok(())
     }
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>> {

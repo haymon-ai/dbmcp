@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_cli::Invocation;
-use dbmcp_config::{Entries, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Document, Entries, LoadOptions, Loaded, Sections};
 use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
@@ -248,14 +248,13 @@ impl App {
 
     /// Loads the storage and the config, then starts tracing.
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
-        let schemas = self.fragments();
-        options.authenticates = !self.extensions.is_empty();
         options.catalog = self.catalog.is_some();
-        options.isolates = true;
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
-        let loaded = load_with(&options, &schemas);
+        let documents = std::mem::take(&mut options.documents);
+        let drafts = Drafts::new(options, self.fragments(), self.checkers());
+        let loaded = drafts.read(documents.clone(), true).await;
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
         let (log_level, warnings) = match &loaded {
@@ -270,61 +269,42 @@ impl App {
         // Read now, so an edit made after the load is seen.
         let watched = Watched::new(&loaded.files);
         Ok(Initialise {
-            options,
-            schemas,
+            drafts,
+            documents,
             loaded,
             sections,
             watched,
         })
     }
 
-    /// Each problem of the extensions' sections, and of the sources if none is valid;
-    /// then whether an extension's sections authenticate.
-    fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> (Vec<String>, bool) {
-        let mut findings = Vec::new();
-        if loaded.config.sources.is_empty() {
-            findings.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
-        }
-        let mut authenticated = false;
-        for extension in &mut self.extensions {
-            match extension.check(sections) {
-                Ok(answer) => authenticated |= answer,
-                Err(problem) => findings.push(problem),
-            }
-        }
-        (findings, authenticated)
-    }
-
     /// Checks the extensions' sections, then initialises the extensions in
     /// plug-in order and reads what they contribute.
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Seed, Contributions), ErrorKind> {
         let Initialise {
-            mut options,
-            schemas,
-            loaded,
+            drafts,
+            documents,
+            mut loaded,
             sections,
             watched,
         } = init;
-        let (findings, authenticated) = self.findings(&loaded, &sections);
+        drafts.judge(&mut loaded, &sections, true)?;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Refused {
             class,
             problems,
             warnings: warnings.clone(),
         };
-        if !findings.is_empty() {
-            return Err(refused("invalid settings", findings));
-        }
-        if let Some(error) = loaded.unauthenticated
-            && !authenticated
-        {
-            return Err(error.into());
+        let unkept: Vec<String> = self
+            .extensions
+            .iter_mut()
+            .filter_map(|extension| extension.check(&sections).err())
+            .collect();
+        if !unkept.is_empty() {
+            return Err(refused("invalid settings", unkept));
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
         let (announcer, tool_changes) = Announcer::new();
-        let documents = std::mem::take(&mut options.documents);
-        let drafts = Drafts::new(options, schemas, self.checkers());
         let init = || ExtensionInit {
             config: (),
             global: live.borrow().clone(),
@@ -405,8 +385,8 @@ impl fmt::Debug for Attached {
 
 /// What [`App::load`] read, for [`App::initialise`].
 pub(crate) struct Initialise {
-    options: LoadOptions,
-    schemas: Vec<serde_json::Value>,
+    drafts: Drafts,
+    documents: Vec<Document>,
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
@@ -430,7 +410,7 @@ mod tests {
     use std::fs;
     use std::sync::Mutex;
 
-    use dbmcp_config::{Configuration, Document};
+    use dbmcp_config::Configuration;
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;

@@ -2,6 +2,8 @@
 
 use dbmcp_config::LoadError;
 
+use crate::check::CheckError;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ErrorKind {
     #[error("transport error: {0}")]
@@ -74,6 +76,20 @@ pub(crate) enum Cause {
     Invalid(String),
     #[error(transparent)]
     SetUp(SourceError),
+}
+
+impl From<CheckError> for ErrorKind {
+    fn from(error: CheckError) -> Self {
+        match error {
+            CheckError::Storage(reason) => Self::Storage(reason),
+            CheckError::Load(error) => Self::Config(error),
+            CheckError::Sections { problems, warnings } => Self::Refused {
+                class: "invalid settings",
+                problems,
+                warnings,
+            },
+        }
+    }
 }
 
 impl From<SourceError> for ErrorKind {

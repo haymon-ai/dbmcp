@@ -95,28 +95,38 @@ impl Drafts {
     /// Panics outside a Tokio runtime, or if an extension's
     /// [`Configuration::validate`](crate::Configuration::validate) does.
     pub async fn check(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
-        let inputs = Arc::clone(&self.0);
-        blocking(move || inputs.load(documents, false)).await
+        let (mut loaded, sections) = self.read(documents, false).await?;
+        self.judge(&mut loaded, &sections, false)?;
+        Ok((loaded, sections))
     }
 
     /// As [`Self::check`], but leaves invalid sources out, in [`Loaded::broken`].
+    ///
+    /// Unlike a start, it accepts a config whose every source is invalid: a
+    /// running process keeps its extensions while the sources are fixed.
     pub(crate) async fn load(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
-        let inputs = Arc::clone(&self.0);
-        blocking(move || inputs.load(documents, true)).await
+        let (mut loaded, sections) = self.read(documents, true).await?;
+        self.judge(&mut loaded, &sections, false)?;
+        Ok((loaded, sections))
     }
-}
 
-impl Inputs {
-    fn load(&self, documents: Vec<Document>, isolates: bool) -> Result<(Loaded, Sections), CheckError> {
-        let mut options = self.options.clone();
-        options.documents = documents;
-        options.isolates = isolates;
-        options.authenticates = !self.checkers.is_empty();
-        let (mut loaded, sections) = load_with(&options, &self.fragments)?;
-        let mut authenticated = false;
+    /// Only loads `documents`; [`Self::judge`] decides whether the result may serve.
+    pub(crate) async fn read(&self, documents: Vec<Document>, isolates: bool) -> Result<(Loaded, Sections), LoadError> {
+        let inputs = Arc::clone(&self.0);
+        blocking(move || inputs.read(documents, isolates)).await
+    }
+
+    /// Refuses a loaded config that the extensions' sections or an exposed bind rule out.
+    ///
+    /// At a `start` it also refuses a config with no valid source.
+    pub(crate) fn judge(&self, loaded: &mut Loaded, sections: &Sections, start: bool) -> Result<(), CheckError> {
         let mut problems = Vec::new();
-        for check in &self.checkers {
-            match check(&sections) {
+        if start && loaded.config.sources.is_empty() {
+            problems.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
+        }
+        let mut authenticated = false;
+        for check in &self.0.checkers {
+            match check(sections) {
                 Ok(answer) => authenticated |= answer,
                 Err(problem) => problems.push(problem),
             }
@@ -124,15 +134,23 @@ impl Inputs {
         if !problems.is_empty() {
             return Err(CheckError::Sections {
                 problems,
-                warnings: loaded.warnings,
+                warnings: std::mem::take(&mut loaded.warnings),
             });
         }
-        if let Some(refusal) = loaded.unauthenticated.take()
-            && !authenticated
-        {
-            return Err(refusal.into());
+        match loaded.unauthenticated.take() {
+            Some(refusal) if !authenticated => Err(refusal.into()),
+            _ => Ok(()),
         }
-        Ok((loaded, sections))
+    }
+}
+
+impl Inputs {
+    fn read(&self, documents: Vec<Document>, isolates: bool) -> Result<(Loaded, Sections), LoadError> {
+        let mut options = self.options.clone();
+        options.documents = documents;
+        options.isolates = isolates;
+        options.authenticates = !self.checkers.is_empty();
+        load_with(&options, &self.fragments)
     }
 }
 
