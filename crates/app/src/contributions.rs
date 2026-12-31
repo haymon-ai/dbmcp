@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use dbmcp_mcp::{Call, CallGuard, CallObserver, Check, Server};
+use dbmcp_mcp::{Call, CallGuard, CallObserver, Check, Scope, Scoped, Server};
 use futures_util::future::join_all;
 use tokio::time::{Instant, timeout_at};
 use tracing::warn;
@@ -134,10 +134,49 @@ impl CallGuard for Shared {
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a> {
         self.0.check(call)
     }
+
+    fn scope<'a>(&'a self, scope: &'a Scope<'a>) -> Option<Scoped<'a>> {
+        self.0.scope(scope)
+    }
 }
 
 /// Skips `check` and `init`; authenticates nothing.
 #[cfg(test)]
 pub(crate) fn contribution(extension: impl Extension) -> Contribution {
     Contributor::new(Arc::new(extension), false).read()
+}
+
+#[cfg(test)]
+mod tests {
+    use dbmcp_mcp::{Decide, Verdict};
+
+    use super::*;
+
+    struct Allow;
+
+    impl Decide for Allow {
+        fn check(&self, _: &Call<'_>) -> Verdict {
+            Verdict::allow()
+        }
+    }
+
+    struct PerCaller;
+
+    impl CallGuard for PerCaller {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            unreachable!()
+        }
+
+        fn scope<'a>(&'a self, _: &'a Scope<'a>) -> Option<Scoped<'a>> {
+            Some(Box::pin(std::future::ready(Box::new(Allow) as Box<dyn Decide>)))
+        }
+    }
+
+    #[test]
+    fn an_extensions_guard_keeps_its_scope() {
+        let caller = axum::http::Extensions::new();
+        let shared = Shared(Arc::new(PerCaller));
+
+        assert!(shared.scope(&Scope::new(&caller)).is_some());
+    }
 }

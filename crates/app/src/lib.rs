@@ -44,8 +44,8 @@ pub use dbmcp_config::{
 };
 pub use dbmcp_env::{Lookup, TemplateError, is_reference, substitute, variables};
 pub use dbmcp_mcp::{
-    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Facts, GUARD_TIMEOUT, Outcome, Refusal,
-    Statement, Verdict,
+    Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decide, Decision, Facts, GUARD_TIMEOUT, Outcome,
+    Refusal, Scope, Scoped, Statement, Verdict,
 };
 pub use dbmcp_types::{Config, Source, SourceId, SourceIdError, Transport, database, privacy, ssh, telemetry};
 pub use extension::{Extension, ExtensionInit, Reconfigure};

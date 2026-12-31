@@ -32,7 +32,7 @@ use rmcp::{ErrorData, RoleServer};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::guard::{Decision, Guards, NOT_FOUND};
+use crate::guard::{Decision, Guards, NOT_FOUND, Scope};
 use crate::observer::{Call, CallId, CallObserver, CallRecord, Facts, Statement};
 use crate::outcome::Outcome;
 use crate::tool::{ErrorContext, Ran};
@@ -349,6 +349,14 @@ impl Caller {
         }
     }
 
+    pub(crate) fn scope(&self) -> Scope<'_> {
+        Scope {
+            caller: &self.extensions,
+            client: self.client.as_deref(),
+            protocol: self.protocol,
+        }
+    }
+
     pub(crate) fn call<'a>(
         &'a self,
         id: Option<CallId>,
@@ -356,14 +364,19 @@ impl Caller {
         facts: &'a Facts,
         tool: &'static str,
     ) -> Call<'a> {
+        let Scope {
+            caller,
+            client,
+            protocol,
+        } = self.scope();
         Call {
             id,
             source,
             facts: Some(facts),
             tool,
-            caller: &self.extensions,
-            client: self.client.as_deref(),
-            protocol: self.protocol,
+            caller,
+            client,
+            protocol,
             statement: None,
         }
     }

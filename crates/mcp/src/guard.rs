@@ -1,4 +1,7 @@
 //! [`CallGuard`], which decides whether a [`Call`] may run, and the [`Decision`] reached.
+//!
+//! A listing decides on each tool as a call does, but all guards share one
+//! [`GUARD_TIMEOUT`] per listing.
 
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -18,18 +21,60 @@ use crate::pipe::PANICKED;
 /// before the arguments are parsed. A panic refuses the call, as does no
 /// decision from all guards together within [`GUARD_TIMEOUT`].
 ///
-/// Also asked about every tool, concurrently, when a client lists the tools or
-/// reads the instructions; one not allowed is left out.
+/// Also asked about every tool when a client lists the tools or reads the
+/// instructions; one not allowed is left out.
 /// No call need follow, so record in a [`CallObserver`](crate::CallObserver).
 pub trait CallGuard: Send + Sync + 'static {
     /// Decides on `call`; a guard that cannot decide must return [`Verdict::Deny`].
     ///
     /// Deciding on the SQL text is no security boundary; see [`Call::statement`].
     fn check<'a>(&'a self, call: &'a Call<'a>) -> Check<'a>;
+
+    /// Reads once what decides on a listing; `None` asks `check` per tool.
+    ///
+    /// Never asked for a tool call: its [`Decide`] must decide as `check` would
+    /// on a call with no id or statement. A panic, or no [`Decide`] within
+    /// [`GUARD_TIMEOUT`], leaves out every tool this guard is asked about.
+    fn scope<'a>(&'a self, _: &'a Scope<'a>) -> Option<Scoped<'a>> {
+        None
+    }
 }
 
 /// The future [`CallGuard::check`] returns.
 pub type Check<'a> = Pin<Box<dyn Future<Output = Verdict> + Send + 'a>>;
+
+/// The future [`CallGuard::scope`] returns.
+pub type Scoped<'a> = Pin<Box<dyn Future<Output = Box<dyn Decide + 'a>> + Send + 'a>>;
+
+/// What a [`CallGuard::scope`] returns to decide on each listed tool.
+pub trait Decide: Send + Sync {
+    /// Decides on `call` at once; a panic leaves out only this tool.
+    fn check(&self, call: &Call<'_>) -> Verdict;
+}
+
+/// Who asks for a listing: what every [`Call`] in it shares.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct Scope<'a> {
+    /// As [`Call::caller`].
+    pub caller: &'a http::Extensions,
+    /// As [`Call::client`].
+    pub client: Option<&'a str>,
+    /// As [`Call::protocol`].
+    pub protocol: Option<&'static str>,
+}
+
+impl<'a> Scope<'a> {
+    /// A scope with no client or protocol.
+    #[must_use]
+    pub const fn new(caller: &'a http::Extensions) -> Self {
+        Self {
+            caller,
+            client: None,
+            protocol: None,
+        }
+    }
+}
 
 /// What a [`CallGuard`] makes of a call.
 ///
@@ -191,12 +236,63 @@ impl Guards {
         if self.is_empty() {
             return Decision::Unguarded;
         }
+        let each = Asks::Each;
+        self.fold(call, Instant::now() + GUARD_TIMEOUT, std::iter::repeat(&each))
+            .await
+    }
+
+    /// The items of `offered` whose call may run, in order.
+    pub(crate) async fn visible<'c, T>(
+        &self,
+        scope: &Scope<'_>,
+        offered: impl IntoIterator<Item = (Call<'c>, T)>,
+    ) -> Vec<T> {
+        let offered = offered.into_iter();
+        if self.is_empty() {
+            return offered.map(|(_, item)| item).collect();
+        }
+        let offered: Vec<_> = offered.collect();
         let deadline = Instant::now() + GUARD_TIMEOUT;
+        let asks = join_all(self.0.iter().map(|&(name, ref guard)| async move {
+            let scoped = match std::panic::catch_unwind(AssertUnwindSafe(|| guard.scope(scope))) {
+                Ok(Some(scoped)) => scoped,
+                Ok(None) => return Asks::Each,
+                Err(_) => return Asks::Refuses(Decision::Failed { guard: name }),
+            };
+            match tokio::time::timeout_at(deadline, AssertUnwindSafe(scoped).catch_unwind()).await {
+                Ok(Ok(decider)) => Asks::Once(decider),
+                Ok(Err(_)) => Asks::Refuses(Decision::Failed { guard: name }),
+                Err(_) => Asks::Refuses(Decision::TimedOut { guard: name }),
+            }
+        }))
+        .await;
+        let asks = &asks;
+        let asked = offered.into_iter().map(|(call, item)| async move {
+            let decision = self.fold(&call, deadline, asks).await;
+            decision.refusal().is_none().then_some(item)
+        });
+        join_all(asked).await.into_iter().flatten().collect()
+    }
+
+    /// Asks the guards in order, each as `asks` says, until one denies, panics or `deadline` passes.
+    async fn fold<'a, 'g: 'a>(
+        &self,
+        call: &Call<'_>,
+        deadline: Instant,
+        asks: impl IntoIterator<Item = &'a Asks<'g>>,
+    ) -> Decision {
         let mut allowed = None;
-        for &(name, ref guard) in self.0.iter() {
-            let checked = AssertUnwindSafe(async { guard.check(call).await }).catch_unwind();
-            let Ok(checked) = tokio::time::timeout_at(deadline, checked).await else {
-                return Decision::TimedOut { guard: name };
+        for (&(name, ref guard), asks) in self.0.iter().zip(asks) {
+            let checked = match asks {
+                Asks::Each => {
+                    let checked = AssertUnwindSafe(async { guard.check(call).await }).catch_unwind();
+                    let Ok(checked) = tokio::time::timeout_at(deadline, checked).await else {
+                        return Decision::TimedOut { guard: name };
+                    };
+                    checked
+                }
+                Asks::Once(decider) => std::panic::catch_unwind(AssertUnwindSafe(|| decider.check(call))),
+                Asks::Refuses(decision) => return decision.clone(),
             };
             match checked {
                 Ok(Verdict::Allow { reason, rule }) => {
@@ -232,17 +328,19 @@ impl Guards {
             hidden: false,
         })
     }
-
-    /// The items of `offered` whose call may run, in order, asked concurrently.
-    pub(crate) async fn visible<'c, T>(&self, offered: impl IntoIterator<Item = (Call<'c>, T)>) -> Vec<T> {
-        let asked = offered
-            .into_iter()
-            .map(|(call, item)| async move { self.decide(&call).await.refusal().is_none().then_some(item) });
-        join_all(asked).await.into_iter().flatten().collect()
-    }
 }
 
-/// How long all [`CallGuard`]s together may take to decide on one call or listed tool.
+/// How [`Guards::fold`] asks one guard.
+enum Asks<'g> {
+    /// Through [`CallGuard::check`].
+    Each,
+    /// Through what its [`CallGuard::scope`] returned.
+    Once(Box<dyn Decide + 'g>),
+    /// Its scope panicked or ran out of time.
+    Refuses(Decision),
+}
+
+/// How long all [`CallGuard`]s together may decide on one call or one listing.
 ///
 /// A guard asked later gets what the earlier ones left. Bounded because rmcp
 /// reads no cancel or EOF from stdio during `initialize`.
@@ -272,11 +370,15 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_tool_not_decided_in_time_does_not_hide_the_others() {
-        let caller = http::Extensions::new();
         let guards = Guards::default().with("slow", Slow);
-        let offered = ["slow", "read"].map(|tool| (Call::new("sales", tool, &caller), tool));
 
-        assert_eq!(guards.visible(offered).await, ["read"]);
+        assert_eq!(visible(&guards, &["slow", "read"]).await, ["read"]);
+    }
+
+    async fn visible(guards: &Guards, tools: &[&'static str]) -> Vec<&'static str> {
+        let caller = http::Extensions::new();
+        let offered = tools.iter().map(|&tool| (Call::new("sales", tool, &caller), tool));
+        guards.visible(&Scope::new(&caller), offered).await
     }
 
     struct Takes(Duration);
@@ -307,5 +409,85 @@ mod tests {
             outside.decide(&call).await,
             Decision::TimedOut { guard: "outside" }
         ));
+    }
+
+    #[derive(Clone, Default)]
+    struct Once(Arc<std::sync::atomic::AtomicUsize>);
+
+    struct ReadOnly;
+
+    impl Decide for ReadOnly {
+        fn check(&self, call: &Call<'_>) -> Verdict {
+            match call.tool {
+                "read" => Verdict::allow(),
+                "panics" => panic!("cannot decide"),
+                _ => Verdict::deny(Refusal::new("not granted")),
+            }
+        }
+    }
+
+    impl CallGuard for Once {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            panic!("a listing asks the scope, not each tool");
+        }
+
+        fn scope<'a>(&'a self, _: &'a Scope<'a>) -> Option<Scoped<'a>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(Box::pin(std::future::ready(Box::new(ReadOnly) as Box<dyn Decide>)))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scoped_guard_is_asked_once_per_listing() {
+        let once = Once::default();
+        let guards = Guards::default().with("once", once.clone());
+
+        assert_eq!(visible(&guards, &["write", "read", "explain"]).await, ["read"]);
+        assert_eq!(once.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_decider_that_panics_hides_only_its_tool() {
+        let guards = Guards::default().with("once", Once::default());
+
+        assert_eq!(visible(&guards, &["panics", "read"]).await, ["read"]);
+    }
+
+    #[tokio::test]
+    async fn scoped_and_unscoped_guards_decide_as_on_a_call() {
+        let guards = Guards::default().with("once", Once::default()).with("slow", Slow);
+
+        assert_eq!(visible(&guards, &["slow", "read", "write"]).await, ["read"]);
+    }
+
+    enum Broken {
+        Panics,
+        PanicsLater,
+        Never,
+    }
+
+    impl CallGuard for Broken {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            Box::pin(std::future::ready(Verdict::allow()))
+        }
+
+        fn scope<'a>(&'a self, _: &'a Scope<'a>) -> Option<Scoped<'a>> {
+            match self {
+                Self::Panics => panic!("no store"),
+                Self::PanicsLater => Some(Box::pin(async { panic!("no store") })),
+                Self::Never => Some(Box::pin(std::future::pending())),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_scope_that_fails_or_takes_too_long_hides_every_tool() {
+        for broken in [Broken::Panics, Broken::PanicsLater, Broken::Never] {
+            let guards = Guards::default()
+                .with("broken", broken)
+                .with("open", Takes(Duration::ZERO));
+
+            assert_eq!(visible(&guards, &["read", "write"]).await, Vec::<&str>::new());
+        }
     }
 }
