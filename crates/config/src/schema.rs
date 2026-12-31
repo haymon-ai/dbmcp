@@ -442,6 +442,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn exactly_the_secrets_are_write_only() {
+        let document = document();
+        for setting in SETTINGS {
+            let schema = property(&document, setting.path).unwrap_or_else(|| panic!("{} missing", setting.path));
+            let write_only = setting.secret.then_some(&Value::Bool(true));
+            assert_eq!(schema.get("writeOnly"), write_only, "{}", setting.path);
+        }
+    }
+
+    #[test]
     fn schema_id_is_the_published_url() {
         assert_eq!(document()["$id"], URL);
     }
@@ -479,6 +489,7 @@ pub(crate) mod tests {
             "title",
             "description",
             "default",
+            "writeOnly",
         ];
         let mut document = document();
         strip_values(&mut document);

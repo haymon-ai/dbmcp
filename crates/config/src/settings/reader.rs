@@ -294,7 +294,7 @@ fn check(
     let mut errors = files.structure().to_vec();
     let mut settings = Settings::default();
     let mut ids_valid = true;
-    for &Setting { path, env, kind } in SETTINGS {
+    for &Setting { path, env, kind, .. } in SETTINGS {
         // A YAML-only setting has no env candidates.
         let candidates = env
             .into_iter()

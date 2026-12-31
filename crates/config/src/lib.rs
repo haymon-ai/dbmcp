@@ -4,7 +4,8 @@
 //! optional env files, and optional YAML config files.
 //!
 //! [`load_with`] also returns root [`Sections`] a caller owns; [`schema`]
-//! exports the editor schema with them.
+//! exports the editor schema with them. [`known_settings`] lists every setting,
+//! with its section and whether it is a secret or a file.
 //!
 //! Settings resolve with this precedence: non-empty process env > the
 //! last env file's value, if non-empty > the last config file's value >
@@ -17,6 +18,7 @@ mod choices;
 mod entry;
 mod error;
 mod interpolate;
+mod known;
 mod loader;
 mod node;
 mod options;
@@ -30,6 +32,7 @@ mod validate;
 
 pub use entry::Entries;
 pub use error::LoadError;
+pub use known::{KnownSetting, known_settings};
 pub use loader::{Broken, Loaded, load};
 pub use node::parse_yaml;
 pub use options::{Document, LoadOptions, home_dir};

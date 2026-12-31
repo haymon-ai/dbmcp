@@ -77,6 +77,7 @@ Settings have no CLI flag. Each one has a YAML key path and an env var, both dec
 - **Env var**: hand-picked, not derived from the key path: `DBMCP_` + section prefix (`DB_`, `HTTP_`, `PRIVACY_`, `SSH_`, `TELEMETRY_`; none for top-level settings) + a SCREAMING_SNAKE concept name. Deliberate exceptions are fine (`DBMCP_HTTP_DANGEROUSLY_ALLOW_UNAUTHENTICATED`). Never rename or alias an existing name.
 - **YAML only**: a setting whose value has no sensible env form (a nested structure, such as `privacy.rules`) is declared with `yaml_only` and has no env var; its table row shows "— (YAML only)".
 - Add its property to the config schema `crates/config/assets/dbmcp.schema.json` (tests tie the schema to `SETTINGS` and the Rust defaults).
+- **Secret**: a setting whose config field is a `SecretString` is declared with `.secret()` and has `"writeOnly": true` in the schema.
 - Add the new row to the all-settings table in `docs/content/docs/configuration/index.mdx`, and document it on the page that explains its feature.
 - Add its env var to the `environmentVariables` of every package in `server.json` (`http.*` only to the `streamable-http` package); no test checks it.
 - Add it to the annotated example in `docs/content/docs/configuration/yaml-format.mdx`.

@@ -19,13 +19,6 @@ use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL};
 use crate::settings::{self, Settings};
 use crate::validate;
 
-const SECRETS: [&str; 4] = [
-    registry::DB_PASSWORD.path,
-    registry::PRIVACY_KEY.path,
-    registry::SSH_PASSWORD.path,
-    registry::SSH_KEY_PASSPHRASE.path,
-];
-
 /// Checks single `sources:` entries with the variables and model of one load.
 ///
 /// `Debug` shows neither.
@@ -47,6 +40,14 @@ impl fmt::Debug for Entries {
 }
 
 impl Entries {
+    /// The settings [`check`](Self::check) takes as `secrets`: every secret a source can set.
+    pub const SECRETS: [&str; 4] = [
+        registry::DB_PASSWORD.path,
+        registry::PRIVACY_KEY.path,
+        registry::SSH_PASSWORD.path,
+        registry::SSH_KEY_PASSPHRASE.path,
+    ];
+
     pub(crate) fn new(options: &LoadOptions, settings: &Settings, mut variables: HashMap<String, String>) -> Self {
         variables.retain(|name, _| !name.starts_with("DBMCP_"));
         let mut pghostaddr = options.environment.clone();
@@ -92,9 +93,9 @@ impl Entries {
     ) -> Result<(Source, Vec<String>), String> {
         let unknown: Vec<String> = secrets
             .keys()
-            .filter(|path| !SECRETS.contains(&path.as_str()))
+            .filter(|path| !Self::SECRETS.contains(&path.as_str()))
             .map(|path| {
-                let expected = SECRETS.join(", ");
+                let expected = Self::SECRETS.join(", ");
                 format!("{path}: not a secret of a source; expected one of {expected}")
             })
             .collect();
@@ -140,7 +141,7 @@ impl Entries {
 
 /// Names each secret that is one reference to an unset variable.
 fn unset_secrets(entry: &SpannedNode, lookup: Lookup<'_>) -> Vec<String> {
-    SECRETS
+    Entries::SECRETS
         .iter()
         .filter_map(|path| {
             let Node::Str(text) = &leaf(entry, path)?.value else {
@@ -205,6 +206,7 @@ mod tests {
 
     use super::*;
     use crate::error::{LoadError, LoadErrorKind};
+    use crate::known::{KnownSetting, known_settings};
     use crate::loader::Loaded;
     use crate::loader::tests::Fixture;
 
@@ -646,5 +648,14 @@ mod tests {
     fn debug_shows_no_variable() {
         let entries = Fixture::new().env("SALES_PASSWORD", "s3cret").entries();
         assert_eq!(format!("{entries:?}"), "Entries { .. }");
+    }
+
+    #[test]
+    fn secrets_are_the_secret_settings_a_source_sets() {
+        let expected: Vec<&str> = known_settings()
+            .filter(|setting| setting.per_source() && setting.is_secret())
+            .map(KnownSetting::path)
+            .collect();
+        assert_eq!(Entries::SECRETS, expected.as_slice());
     }
 }

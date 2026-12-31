@@ -1,7 +1,8 @@
 //! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
 //!
 //! A build with its own arguments extends [`command`] and calls [`App::run_with`].
-//! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here.
+//! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here,
+//! and [`known_settings`], which tells a caller's store which settings are secrets or files.
 
 mod announcer;
 mod answer;
@@ -35,7 +36,8 @@ pub use catalog::{Applied, Catalog, Changes, Listed, Readiness, Setup, Snapshot}
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{
-    Configuration, Document, Entries, LoadError, LoadOptions, Loaded, Sections, fragment, load_with, parse_yaml,
+    Configuration, Document, Entries, KnownSetting, LoadError, LoadOptions, Loaded, Sections, fragment, known_settings,
+    load_with, parse_yaml,
 };
 pub use dbmcp_mcp::{
     Before, Call, CallGuard, CallId, CallObserver, CallRecord, Check, Decision, Facts, Outcome, Refusal, Statement,
