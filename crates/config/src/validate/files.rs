@@ -1,15 +1,30 @@
-//! The rules that read the file system, apart so that a portable check leaves them out.
+//! The rules on the files a source reads; [`files`] reads the file system, [`unnamed`] does not.
 
 use std::path::Path;
 
 use dbmcp_types::Source;
 
 use crate::error::{ConfigError, Diagnostic};
-use crate::registry;
+use crate::registry::{self, Setting};
 
 /// Checks that each file `source` reads exists.
 pub(crate) fn files(source: &Source) -> Vec<Diagnostic> {
-    let mut missing = Vec::new();
+    missing(source, |setting, path| {
+        if setting == registry::SSH_KEY {
+            path.is_file()
+        } else {
+            path.exists()
+        }
+    })
+}
+
+/// The problems of [`files`] that every machine finds: an empty path names no file.
+pub(crate) fn unnamed(source: &Source) -> Vec<Diagnostic> {
+    missing(source, |_, path| !path.is_empty())
+}
+
+fn missing(source: &Source, exists: impl Fn(Setting, &Path) -> bool) -> Vec<Diagnostic> {
+    let mut read = Vec::new();
     let database = &source.database;
     if database.ssl {
         for (setting, path) in [
@@ -17,18 +32,14 @@ pub(crate) fn files(source: &Source) -> Vec<Diagnostic> {
             (registry::DB_SSL_CERT, &database.ssl_cert),
             (registry::DB_SSL_KEY, &database.ssl_key),
         ] {
-            if path.as_ref().is_some_and(|path| !Path::new(path).exists()) {
-                missing.push(setting);
-            }
+            read.extend(path.as_ref().map(|path| (setting, Path::new(path))));
         }
     }
     let key = source.ssh.as_ref().and_then(|ssh| ssh.key.as_ref());
-    if key.is_some_and(|key| !key.is_file()) {
-        missing.push(registry::SSH_KEY);
-    }
-    let missing = missing.into_iter();
-    missing
-        .map(|setting| Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]))
+    read.extend(key.map(|key| (registry::SSH_KEY, key.as_path())));
+    read.into_iter()
+        .filter(|(setting, path)| !exists(*setting, path))
+        .map(|(setting, _)| Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]))
         .collect()
 }
 

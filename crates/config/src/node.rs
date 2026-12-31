@@ -23,7 +23,7 @@ pub(crate) enum Node {
     UInt(u64),
     Float(f64),
     Str(String),
-    /// Text that reads a `${}` variable, in a check without variables; the text is dropped.
+    /// Text that depends on a `${}` variable, in a check without variables; the text is dropped.
     Unknown,
     Seq(Vec<Spanned<Node>>),
     /// A mapping with string keys, in file order, each with its key's location.

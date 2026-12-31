@@ -12,12 +12,13 @@ use serde_json::Value;
 use serde_saphyr::Location;
 
 use crate::error::{ConfigError, Diagnostic};
-use crate::interpolate::interpolate;
+use crate::interpolate::{interpolate, reserved};
 use crate::loader::Resolver;
 use crate::node::{Node, SpannedNode, leaf, unlocated};
 use crate::options::LoadOptions;
 use crate::problem::{Problem, ProblemKind};
 use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL, Setting};
+use crate::rules;
 use crate::settings::{self, Settings};
 use crate::validate;
 
@@ -51,7 +52,7 @@ impl Entries {
     ];
 
     pub(crate) fn new(options: &LoadOptions, settings: &Settings, mut variables: HashMap<String, String>) -> Self {
-        variables.retain(|name, _| !name.starts_with("DBMCP_"));
+        variables.retain(|name, _| !reserved(name));
         let mut pghostaddr = options.environment.clone();
         pghostaddr.retain(|name, _| name.eq_ignore_ascii_case(PGHOSTADDR_VAR));
         Self {
@@ -125,20 +126,21 @@ impl Entries {
     /// It reads no environment variable, file, home directory or `PGHOSTADDR`,
     /// so what passes can still fail [`check`](Self::check) where it is served.
     /// A value that reads a `${}` variable is unknown: only what no value could
-    /// make valid is a problem.
+    /// make valid is a problem. `DBMCP_*` variables are unset, as in [`check`](Self::check).
     ///
     /// # Errors
     ///
-    /// Returns each problem that every machine would find; its path is the one inside the entry.
+    /// Returns the problems if no machine could accept the entry; each path is the one inside the entry.
     pub fn check_portable(
         id: &str,
         entry: &Value,
         secrets: &BTreeMap<String, SecretString>,
     ) -> Result<(), Vec<Problem>> {
         let mut entry = without(entry, secrets)?;
-        let malformed = interpolate(&mut entry, None, None).errors;
-        if !malformed.is_empty() {
-            return Err(malformed);
+        let mut errors = unset_secrets(&entry, &|name| (!reserved(name)).then(String::new));
+        errors.extend(interpolate(&mut entry, None, None).errors);
+        if !errors.is_empty() {
+            return Err(errors);
         }
         insert(&mut entry, secrets);
 
@@ -153,8 +155,9 @@ impl Entries {
         let mut diagnostics = Vec::new();
         let source = resolver.serve(&id, &mut diagnostics);
         let mut problems = validate::rules(&source);
+        problems.extend(validate::unnamed(&source));
         problems.extend(diagnostics);
-        problems.retain(|problem| !undecided(problem, &settings));
+        problems.retain(|problem| !undecided(problem, &resolver));
         if problems.is_empty() {
             return Ok(());
         }
@@ -190,9 +193,13 @@ fn insert(entry: &mut SpannedNode, secrets: &BTreeMap<String, SecretString>) {
 }
 
 /// Whether another value of an unknown setting could fix the problem.
-fn undecided(problem: &Diagnostic, settings: &Settings) -> bool {
-    let unknown = |setting: &Setting| settings.is_unknown(*setting);
-    // These ask only whether the involved settings are set, and an unknown one is.
+fn undecided(problem: &Diagnostic, resolver: &Resolver<'_>) -> bool {
+    let unknown = |setting: &Setting| resolver.settings.is_unknown(*setting);
+    if matches!(problem.error, ConfigError::PrivacyRuleCatalog { .. }) && rules::catalogs_clash(resolver.rules()) {
+        return false;
+    }
+    // These ask only whether the involved settings are set, and an unknown one is involved
+    // only when every value sets it.
     let by_presence = matches!(
         problem.error,
         ConfigError::SshSqliteUnsupported
@@ -729,6 +736,26 @@ mod tests {
                 "privacy.categories: duplicate entry 'contact'",
             ),
             (
+                json!({"ssh": {"host": "b", "user": "ops", "key": ""}}),
+                "ssh.key: file not found",
+            ),
+            (
+                json!({"database": {"ssl": true, "ssl_ca": "", "ssl_key": "${KEY}"}}),
+                "database.ssl_ca: file not found",
+            ),
+            (
+                json!({"ssh": {"strict_host_key_checking": "${MODE}"}}),
+                "ssh.host is required when other ssh settings are set",
+            ),
+        ] {
+            assert_eq!(portable(&entry), [expected], "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_portable_check_refuses_rules_that_every_machine_refuses() {
+        for (entry, expected) in [
+            (
                 json!({"privacy": {"rules": "${RULES}"}}),
                 "privacy.rules: expected mapping, found string",
             ),
@@ -742,8 +769,51 @@ mod tests {
                 }}}),
                 "privacy.rules: emails: columns: item 2 repeats item 1",
             ),
+            (
+                json!({"database": {"backend": "${B}", "name": "x"}, "privacy": {"rules": {
+                    "emails": {"columns": ["users.email", "users.email"], "entity": "URL"},
+                }}}),
+                "privacy.rules: emails: columns: item 1 repeats item 0",
+            ),
+            (
+                json!({"database": {"backend": "${B}"}, "privacy": {"rules": {
+                    "emails": {"columns": ["users.email"], "entity": "URL"},
+                    "mails": {"columns": ["users.email"], "entity": "URL"},
+                }}}),
+                "privacy.rules: mails: columns: item 0 is also in rule emails",
+            ),
+            (
+                json!({"database": {"backend": "postgres", "name": "${X}"}, "privacy": {"rules": {
+                    "emails": {"columns": ["a.public.users.email", "b.public.users.ssn"], "entity": "URL"},
+                }}}),
+                "privacy.rules: emails: columns: item 0, item 1: catalog segment must be database.name on postgres",
+            ),
         ] {
             assert_eq!(portable(&entry), [expected], "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_portable_check_knows_that_dbmcp_variables_are_unset() {
+        let fixture = Fixture::new().env("DBMCP_FOO", "s3cret");
+        let mut entries: Vec<Value> = with_secret("${DBMCP_FOO}")
+            .into_iter()
+            .map(|(_, entry)| entry)
+            .collect();
+        entries.extend([
+            json!({"ssh": {"host": "${DBMCP_FOO}", "user": "ops", "password": "pw"}}),
+            json!({"database": {"user": "${DBMCP_FOO:?set it}"}}),
+            json!({"database": {"port": "${DBMCP_FOO:-x}"}}),
+        ]);
+        for entry in entries {
+            let found = fixture.check(&entry).expect_err("refused");
+            assert_eq!(portable(&entry).join("\n"), found, "{entry}");
+        }
+        for entry in [
+            json!({"database": {"user": "${DBMCP_FOO}", "port": "${DBMCP_FOO}"}}),
+            json!({"database": {"password": "${DBMCP_FOO:-${X}}"}}),
+        ] {
+            assert_eq!(portable(&entry), [""; 0], "{entry}");
         }
     }
 
@@ -769,6 +839,14 @@ mod tests {
             json!({"database": {"backend": "${X}", "name": "shop"}, "privacy": {"rules": {
                 "emails": {"columns": ["users.email", "shop.users.email", "shop.a.users.email"], "entity": "URL"},
             }}}),
+            json!({"database": {"backend": "postgres", "name": "${X}"}, "privacy": {"rules": {
+                "emails": {"columns": ["shop.public.users.email", "s*.public.users.mail"], "entity": "URL"},
+                "phones": {"columns": ["SHOP.public.users.phone"], "entity": "URL"},
+            }}}),
+            json!({"database": {"backend": "${X}"}, "privacy": {"rules": {
+                "emails": {"columns": ["users.email", "main.users.email"], "entity": "URL"},
+            }}}),
+            json!({"database": {"ssl": "${X}", "ssl_ca": ""}}),
             json!({"privacy": {"rules": {
                 "emails": {"columns": ["${X}", "${X}"], "entity": "${X}"},
             }}}),

@@ -164,6 +164,46 @@ pub(crate) fn resolve(
     into_result(errors).map(|()| kept)
 }
 
+/// The problems that [`resolve`] finds on every backend.
+pub(crate) fn resolve_anywhere(
+    rules: &[Rule],
+    database: &database::Config,
+    operator: privacy::Operator,
+) -> Vec<Diagnostic> {
+    // A missing name is refused on some backends only, and would hide the repeats there.
+    let name = Some(database.name.clone().unwrap_or_default());
+    let mut found = choices::DB_BACKEND.iter().map(|&(_, backend)| {
+        let database = database::Config {
+            backend,
+            name: name.clone(),
+            ..database.clone()
+        };
+        resolve(rules, &database, operator).err().unwrap_or_default()
+    });
+    let mut common = found.next().unwrap_or_default();
+    for other in found {
+        let other: Vec<String> = other.iter().map(|problem| problem.error.to_string()).collect();
+        common.retain(|problem| other.contains(&problem.error.to_string()));
+    }
+    common
+}
+
+/// Whether the four-part keys name catalogs that no one `PostgreSQL` database name matches.
+///
+/// Patterns that exclude each other go unnoticed without a plain catalog beside them.
+pub(crate) fn catalogs_clash(rules: &[Rule]) -> bool {
+    let catalogs: Vec<&Segment> = rules
+        .iter()
+        .flat_map(|rule| rule.columns.iter().flatten())
+        .filter_map(|key| match key {
+            Key::Full([catalog, ..]) => Some(catalog),
+            Key::Table(_) | Key::Schema(_) => None,
+        })
+        .collect();
+    let plain = catalogs.iter().find_map(|catalog| catalog.as_exact());
+    plain.is_some_and(|name| catalogs.iter().any(|catalog| !catalog.matches(name)))
+}
+
 /// Drops alternatives their own item repeats; reports items listed again.
 ///
 /// Across items, an equal key names the first earlier item holding it, once

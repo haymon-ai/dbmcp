@@ -67,15 +67,24 @@ pub fn variables(template: &str) -> Result<BTreeSet<String>, TemplateError> {
     Ok(names)
 }
 
-/// The text [`substitute`] gives under every env; `None` when `template` reads a variable.
+/// The text [`substitute`] gives under every env that leaves the `unset` names unset.
+///
+/// `None` when that text depends on another variable.
 ///
 /// # Errors
 ///
-/// Returns [`TemplateError::Invalid`] for a `${` that is malformed under every env. One inside
-/// an operator text passes, as [`substitute`] can skip that text.
-pub fn literal(template: &str) -> Result<Option<String>, TemplateError> {
+/// Returns a [`TemplateError`] when every such env gives one. A malformed `${` inside an operator
+/// text passes where [`substitute`] can skip that text.
+pub fn literal(template: &str, unset: &dyn Fn(&str) -> bool) -> Result<Option<String>, TemplateError> {
     let mut reads = false;
-    let text = walk(template, 0, &mut Visit::Skip { reads: &mut reads })?;
+    let text = walk(
+        template,
+        0,
+        &mut Visit::Skip {
+            unset,
+            reads: &mut reads,
+        },
+    )?;
     Ok((!reads).then_some(text))
 }
 
@@ -97,8 +106,11 @@ enum Visit<'a, 'b> {
     },
     /// Looks nothing up, takes every branch, and records each name.
     Collect(&'b mut BTreeSet<String>),
-    /// Looks nothing up, takes no branch, and records whether there is a reference.
-    Skip { reads: &'b mut bool },
+    /// Resolves the `unset` names, takes no branch of another, and records whether there is one.
+    Skip {
+        unset: &'a dyn Fn(&str) -> bool,
+        reads: &'b mut bool,
+    },
 }
 
 /// `depth` counts the operator texts around `template`.
@@ -179,19 +191,19 @@ fn braced(
 
 /// Applies one operator; `arg` is walked only when it is used.
 fn apply(name: &str, op: &str, arg: &str, depth: usize, visit: &mut Visit<'_, '_>) -> Result<String, TemplateError> {
-    let lookup = match visit {
-        Visit::Resolve { lookup, .. } => *lookup,
+    let value = match visit {
+        Visit::Resolve { lookup, .. } => lookup(name),
         Visit::Collect(names) => {
             names.insert(name.to_owned());
             walk(arg, depth, visit)?;
             return Ok(String::new());
         }
-        Visit::Skip { reads } => {
+        Visit::Skip { unset, .. } if unset(name) => None,
+        Visit::Skip { reads, .. } => {
             **reads = true;
             return Ok(String::new());
         }
     };
-    let value = lookup(name);
     let empty_or_unset = value.as_deref().is_none_or(str::is_empty);
     match op {
         ":-" if empty_or_unset => walk(arg, depth, visit),
@@ -223,8 +235,8 @@ fn plain(name: &str, visit: &mut Visit<'_, '_>) -> String {
             names.insert(name.to_owned());
             String::new()
         }
-        Visit::Skip { reads } => {
-            **reads = true;
+        Visit::Skip { unset, reads } => {
+            **reads |= !unset(name);
             String::new()
         }
     }

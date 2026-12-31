@@ -23,12 +23,17 @@ pub(crate) struct Outcome {
 
 /// `file` is where `root` was read from; a value without a line gets no location.
 ///
-/// Without a `lookup`, a value that reads a variable becomes [`Node::Unknown`].
+/// Without a `lookup`, a value that depends on a variable not [`reserved`] becomes [`Node::Unknown`].
 pub(crate) fn interpolate(root: &mut SpannedNode, file: Option<&Path>, lookup: Option<Lookup<'_>>) -> Outcome {
     let mut outcome = Outcome::default();
     walk(root, "", file, lookup, &mut outcome);
     outcome.errors.sort_by(|a, b| a.path.cmp(&b.path));
     outcome
+}
+
+/// Whether an entry checked on its own never sees the variable, even when it is set.
+pub(crate) fn reserved(name: &str) -> bool {
+    name.starts_with("DBMCP_")
 }
 
 fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Option<Lookup<'_>>, outcome: &mut Outcome) {
@@ -45,7 +50,7 @@ fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Option<
             let mut unset = Vec::new();
             let value = match lookup {
                 Some(lookup) => dbmcp_env::substitute(text, lookup, &mut unset).map(Some),
-                None => dbmcp_env::literal(text),
+                None => dbmcp_env::literal(text, &reserved),
             };
             match value {
                 Ok(value) => node.value = value.map_or(Node::Unknown, Node::Str),

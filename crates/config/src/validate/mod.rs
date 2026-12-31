@@ -9,7 +9,7 @@ pub(crate) mod telemetry;
 
 pub(crate) use config::{config, rules, shared_port, source};
 pub(crate) use database::database;
-pub(crate) use files::files;
+pub(crate) use files::{files, unnamed};
 pub(crate) use http::http;
 pub(crate) use ssh::ssh;
 pub(crate) use telemetry::telemetry;
