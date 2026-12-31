@@ -652,6 +652,19 @@ impl Server {
         serde_json::from_str(&body).expect("the console answers JSON")
     }
 
+    /// The console once the storage heard how its first load ended, which comes after the port answers.
+    fn settled(&self) -> Value {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let console = self.console();
+            if !console["settled"].is_null() {
+                return console;
+            }
+            assert!(Instant::now() < deadline, "not settled within {TIMEOUT:?}: {console}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Checks `yaml` through the console without storing it.
     fn draft(&self, yaml: &str) -> String {
         let (status, body) = self.send("POST /console/check", Some("jane-token"), yaml);
@@ -725,7 +738,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     // The stored source serves, and the trail names the caller.
     server.assert_reads("read");
     assert_eq!(
-        server.console(),
+        server.settled(),
         json!({
             "started": ["sales"],
             "serving": ["sales"],

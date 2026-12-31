@@ -2,8 +2,9 @@
 //!
 //! One loop owns the process. Its [`State`] is [`Starting`], [`Live`] or
 //! [`End`]ed, and only the loop publishes the [`Status`]. A live process is
-//! in one [`Step`]: up (the [`Reloader`] runs, reloads or retries), then
-//! draining, then closing.
+//! in one [`Step`]: listening (the storage hears that its first load serves),
+//! then up (the [`Reloader`] runs, reloads or retries), then draining, then
+//! closing.
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
@@ -1213,16 +1214,13 @@ mod tests {
             .await
             .expect("fails before serving");
 
-        assert!(ended.is_err(), "the bind fails");
+        assert!(matches!(ended, Err(crate::error::ErrorKind::Bind(_))), "{ended:?}");
         assert!(settled.lock().expect("settled lock").is_empty());
     }
 
     #[tokio::test]
     async fn a_panic_as_the_first_load_settles_stops_what_listens() {
-        let host = dbmcp_types::http::Config::DEFAULT_HOST;
-        let free = std::net::TcpListener::bind((host, 0)).expect("a free port");
-        let port = free.local_addr().expect("bound").port();
-        drop(free);
+        let port = dbmcp_testing::net::free_port();
         let start = http_start_on(port, vec![sqlite("default")], Some(Box::new(PanickingSettle)));
         let mut app = crate::App::new("dbmcp", "0.0.0");
 
@@ -1231,7 +1229,7 @@ mod tests {
             .expect("serving ends once the storage panicked");
 
         assert!(matches!(ended, Err(crate::error::ErrorKind::Panicked)), "{ended:?}");
-        std::net::TcpListener::bind((host, port)).expect("the transport let go of its port");
+        assert!(dbmcp_testing::net::is_free(port), "the transport let go of its port");
     }
 
     /// An in-memory SQLite source behind [`no_credentials`].
