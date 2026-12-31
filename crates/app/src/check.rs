@@ -105,7 +105,8 @@ impl Drafts {
     /// # Panics
     ///
     /// Panics outside a Tokio runtime, or if an extension's
-    /// [`Configuration::validate`](crate::Configuration::validate) does.
+    /// [`Configuration::validate`](crate::Configuration::validate) or
+    /// [`Configuration::validate_with`](crate::Configuration::validate_with) does.
     pub async fn check(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
         self.checked(documents, Stage::Check).await
     }
@@ -170,7 +171,7 @@ impl Inputs {
         }
         let mut authenticated = false;
         for check in &self.checkers {
-            match check(sections) {
+            match check(sections, &loaded.config) {
                 Ok(answer) => authenticated |= answer,
                 Err(problem) => problems.push(problem),
             }

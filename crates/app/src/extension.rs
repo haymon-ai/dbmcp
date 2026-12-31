@@ -80,7 +80,9 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// `init` once more on the fallback's config instead. Nothing stops what the
     /// first `init` started, so keep it in `self` and reuse or end it there.
     ///
-    /// Check section values in [`Configuration::validate`] instead: a hotreload never runs `init`.
+    /// Check section values in [`Configuration::validate`] instead, and rules
+    /// that read the dbmcp config in [`Configuration::validate_with`]: `--check`,
+    /// a draft check and a hotreload never run `init`.
     ///
     /// # Errors
     ///
@@ -206,8 +208,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
-/// Checks one extension's sections; `Ok(true)` if they authenticate, else a value-free reason.
-pub(crate) type Checker = fn(&Sections) -> Result<bool, String>;
+/// Checks one extension's sections against the dbmcp config; `Ok(true)` if they authenticate, else a value-free reason.
+pub(crate) type Checker = fn(&Sections, &Config) -> Result<bool, String>;
 
 /// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
@@ -217,7 +219,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     fn checker(&self) -> Checker;
 
     /// Takes and keeps the extension's sections.
-    fn check(&mut self, sections: &Sections) -> Result<(), String>;
+    fn check(&mut self, sections: &Sections, global: &Config) -> Result<(), String>;
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>>;
 
@@ -267,11 +269,15 @@ impl<T: Extension> Plugged for Plug<T> {
     }
 
     fn checker(&self) -> Checker {
-        |sections| sections.take::<T::Config>().map(|config| T::authenticates(&config))
+        |sections, global| {
+            sections
+                .take::<T::Config>(global)
+                .map(|config| T::authenticates(&config))
+        }
     }
 
-    fn check(&mut self, sections: &Sections) -> Result<(), String> {
-        self.config = Some(sections.take::<T::Config>()?);
+    fn check(&mut self, sections: &Sections, global: &Config) -> Result<(), String> {
+        self.config = Some(sections.take::<T::Config>(global)?);
         Ok(())
     }
 
@@ -303,7 +309,7 @@ impl<T: Extension> Plugged for Plug<T> {
         sections: &'a Sections,
         global: Arc<Config>,
     ) -> BoxFuture<'a, Result<Reconfigure, String>> {
-        Box::pin(async move { self.extension.reconfigure(sections.take()?, global).await })
+        Box::pin(async move { self.extension.reconfigure(sections.take(&global)?, global).await })
     }
 
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
