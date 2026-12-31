@@ -652,12 +652,13 @@ mod tests {
     #[test]
     fn paths_resolve_against_the_stored_dir_when_set() {
         let mut fixture = Fixture::new();
-        fixture.options.stored_dir = Some(fixture.dir.path().join("store"));
+        let store = fixture.dir.path().join("store");
+        fixture.options.stored_dir = Some(store.clone());
         let entry = json!({"database": {"backend": "sqlite", "name": "data/shop.db"}});
         let (source, _) = fixture.check(&entry).expect("valid");
         assert_eq!(
             source.database.name,
-            Some(fixture.dir.path().join("store/data/shop.db").display().to_string())
+            Some(store.join("data/shop.db").display().to_string())
         );
     }
 
