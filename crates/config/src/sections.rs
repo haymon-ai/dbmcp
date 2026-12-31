@@ -32,7 +32,9 @@ impl Configuration for () {}
 /// The root sections `E` owns, as `{"properties": {...}}`.
 ///
 /// Leaves out `required`: one file may set only some keys, so
-/// [`Sections::take`] checks required fields after the merge.
+/// [`Sections::take`] checks required fields after the merge. A section that
+/// is a mapping is not nullable: the loader drops null, so an empty `name:`
+/// would read as unset where `name: {}` turns the section on.
 ///
 /// # Panics
 ///
@@ -51,6 +53,7 @@ pub fn fragment<E: Configuration>() -> Value {
     if let Value::Object(sections) = &mut properties {
         for section in sections.values_mut() {
             subschemas(section, &mut check_section);
+            refuse_null(section);
         }
     }
     serde_json::json!({ "properties": properties })
@@ -69,6 +72,16 @@ fn check_section(schema: &mut Map<String, Value>) {
         );
     }
     schema.shift_remove("required");
+}
+
+/// Makes a nullable mapping `section` a mapping only.
+fn refuse_null(section: &mut Value) {
+    let Some(Value::Array(types)) = section.get("type") else {
+        return;
+    };
+    if types.iter().any(|name| name == "object") && types.iter().all(|name| name == "object" || name == "null") {
+        section["type"] = Value::from("object");
+    }
 }
 
 /// Calls `visit` on `schema` and each subschema in it, never on field names or values.
@@ -415,6 +428,53 @@ mod tests {
         assert_eq!(auth.issuer.as_deref(), Some("a"), "null is a no-op");
         assert_eq!(auth.audience.as_deref(), Some("b"), "later file wins, interpolated");
         assert_eq!(auth.groups, Some(vec!["z".to_owned()]), "lists replace");
+    }
+
+    #[test]
+    fn a_null_mapping_section_is_refused_where_it_is_written() {
+        for (null, column) in [("auth:\n", 5), ("auth: null\n", 7), ("auth: ~\n", 7)] {
+            let (_dir, options) = options(&[("a.yaml", "auth:\n  issuer: a\n"), ("b.yaml", null)]);
+            let error = load_with(&options, &[fragment::<Auth>()])
+                .expect_err("null is no mapping")
+                .to_string();
+            assert!(
+                error.contains(&format!(
+                    "b.yaml:1:{column}: auth: expected mapping, found null; write `auth: {{}}`"
+                )),
+                "{null:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_mapping_section_is_set() {
+        let (_dir, options) = options(&[("dbmcp.yaml", "auth: {}\n")]);
+        let (_, sections) = load_with(&options, &[fragment::<Auth>()]).expect("loads");
+        assert!(sections.take::<Auth>().expect("auth").auth.is_some());
+    }
+
+    #[test]
+    fn a_null_section_that_is_no_mapping_is_unset() {
+        let (_dir, options) = options(&[
+            ("a.yaml", "one: a\nauth:\n  issuer: a\n"),
+            ("b.yaml", "one:\nauth:\n  issuer:\n"),
+        ]);
+        let (_, sections) = load_with(&options, &[fragment::<One>(), fragment::<Auth>()]).expect("loads");
+        assert_eq!(sections.take::<One>().expect("one").one.as_deref(), Some("a"));
+        let auth = sections.take::<Auth>().expect("auth").auth.expect("auth: is set");
+        assert_eq!(auth.issuer.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn mapping_sections_are_not_nullable_in_the_fragment() {
+        let fragment = fragment::<Auth>();
+        let auth = &fragment["properties"]["auth"];
+        assert_eq!(auth["type"], "object", "{fragment}");
+        assert_eq!(
+            auth["properties"]["issuer"]["type"],
+            serde_json::json!(["string", "null"]),
+            "{fragment}"
+        );
     }
 
     #[test]

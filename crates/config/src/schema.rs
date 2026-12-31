@@ -266,7 +266,14 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
             } else {
                 keys.join(".")
             };
-            push(node.referenced, path, reason(kind, &node.value));
+            let mut reason = reason(kind, &node.value);
+            // `key:` reads as unset elsewhere, so name the form that sets it.
+            if let (ErrorKind::Type { want, .. }, Node::Null, Some(key)) = (kind, &node.value, keys.last())
+                && want.contains(Type::Object)
+            {
+                reason = format!("{reason}; write `{key}: {{}}`");
+            }
+            push(node.referenced, path, reason);
         }
     }
 }
