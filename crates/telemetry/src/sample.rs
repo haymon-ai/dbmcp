@@ -103,21 +103,21 @@ impl Key {
 /// The sampled key, its state and its source's `db.system.name` for one random `draw`.
 ///
 /// `draw % keys` picks the key, `draw / keys % sources` the source, so every
-/// pair is equally likely. `config` has at least one source.
-pub(crate) fn pick(config: &Config, draw: u64) -> [KeyValue; 3] {
+/// pair is equally likely. `None` without a source.
+pub(crate) fn pick(config: &Config, sources: &[&Source], draw: u64) -> Option<[KeyValue; 3]> {
     let keys: Vec<Key> = Key::ALL
         .into_iter()
         .filter(|key| *key != Key::HttpAuth || config.http.is_some())
         .collect();
     let count = keys.len() as u64;
     let key = keys[usize::try_from(draw % count).expect("key index fits usize")];
-    let source =
-        &config.sources[usize::try_from(draw / count % config.sources.len() as u64).expect("source index fits usize")];
-    [
+    let place = (draw / count).checked_rem(sources.len() as u64)?;
+    let source = sources[usize::try_from(place).expect("source index fits usize")];
+    Some([
         KeyValue::new("dbmcp.config.key", key.as_str()),
         KeyValue::new("dbmcp.config.state", key.state(config, source)),
         db_system(source.database.backend),
-    ]
+    ])
 }
 
 #[cfg(test)]
@@ -284,8 +284,8 @@ mod tests {
     fn draw_counts(config: &Config, keys: usize) -> std::collections::BTreeMap<String, u32> {
         let mut counts = std::collections::BTreeMap::<String, u32>::new();
         for draw in 0..1_000 * keys as u64 {
-            let [key, _, _] = pick(config, draw);
-            *counts.entry(key.value.to_string()).or_default() += 1;
+            let [key, _, _] = picked(config, draw);
+            *counts.entry(key).or_default() += 1;
         }
         assert_eq!(counts.len(), keys, "{counts:?}");
         assert!(counts.values().all(|&count| count == 1_000), "{counts:?}");
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn pick_pairs_the_key_with_its_state() {
         let config = config(Some(privacy(Mode::Rules, false, true)), false, false, true);
-        let [key, state, system] = pick(&config, 0);
+        let [key, state, system] = pick(&config, &all(&config.sources), 0).expect("a source to sample");
         assert_eq!(
             (key.key.as_str(), key.value.to_string()),
             ("dbmcp.config.key", "privacy.mode".to_owned())
@@ -334,8 +334,14 @@ mod tests {
         config
     }
 
+    fn all(sources: &[Source]) -> Vec<&Source> {
+        sources.iter().collect()
+    }
+
     fn picked(config: &Config, draw: u64) -> [String; 3] {
-        pick(config, draw).map(|attribute| attribute.value.to_string())
+        pick(config, &all(&config.sources), draw)
+            .expect("a source to sample")
+            .map(|attribute| attribute.value.to_string())
     }
 
     #[test]
@@ -360,6 +366,24 @@ mod tests {
 
         assert_eq!(counts.len(), 3 * Key::ALL.len(), "{counts:?}");
         assert!(counts.values().all(|&count| count == 100), "{counts:?}");
+    }
+
+    #[test]
+    fn the_sampled_source_is_one_of_those_given_not_one_of_the_config() {
+        let config = config(None, false, false, true);
+        let served = three_sources(config.clone()).sources;
+
+        assert_eq!(
+            pick(&config, &all(&served[1..]), 3).expect("a source to sample")[2]
+                .value
+                .to_string(),
+            "sqlite"
+        );
+    }
+
+    #[test]
+    fn no_source_leaves_nothing_to_sample() {
+        assert!(pick(&config(None, false, false, true), &[], 3).is_none());
     }
 
     #[test]

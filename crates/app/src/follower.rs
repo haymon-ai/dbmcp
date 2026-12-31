@@ -7,6 +7,7 @@ use std::time::Duration;
 use dbmcp_config::Entries;
 use dbmcp_mcp::Server;
 use dbmcp_policy::Process;
+use dbmcp_types::Source;
 use futures_util::FutureExt as _;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -77,6 +78,10 @@ impl Follower {
         started.map_err(|reasons| ErrorKind::Unserved { catalog: true, reasons })?;
         follower.settle();
         Ok(follower)
+    }
+
+    pub(crate) fn valid(&self) -> impl Iterator<Item = &Source> {
+        self.sources.valid()
     }
 
     pub(crate) fn followed(&self) -> watch::Receiver<Followed> {
@@ -195,7 +200,7 @@ pub(crate) mod tests {
     use dbmcp_mcp::{Call, CallGuard, Check as Checked, Refusal, Verdict};
     use dbmcp_testing::log::Capture;
     use dbmcp_testing::net::{free_port, is_free};
-    use dbmcp_types::{Source, SourceIdError, privacy};
+    use dbmcp_types::{SourceIdError, privacy};
     use rmcp::model::Implementation;
     use serde_json::Value;
     use tokio::sync::Notify;

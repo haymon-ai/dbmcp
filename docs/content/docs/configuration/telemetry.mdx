@@ -56,7 +56,7 @@ Every instrument has delta temporality: each export carries what changed since t
 |-----------|--------|
 | `gen_ai.tool.name` | `objects`, `read`, `write`, or `explain` |
 | `db.system.name` | `mysql`, `mariadb`, `postgresql`, or `sqlite`: the `database.backend` of the point's source (on `dbmcp.process.starts`, the sampled source) |
-| `dbmcp.source.count` | How many sources are configured: `1`, `2`, `3-5`, or `6+` |
+| `dbmcp.source.count` | How many sources have valid settings at the start: `0`, `1`, `2`, `3-5`, or `6+` |
 | `error.type` | Absent when the call succeeded. Otherwise `refused` (<Dbmcp /> refused the statement or could not parse it), `db_error` (the database reported an error), `timeout` (the query timeout passed), `connection` (the database could not be reached), `invalid` (the call's parameters were rejected), `cancelled` (the client cancelled the call or <Dbmcp /> shut down before it finished), or `tool_error` (any other failure). On `dbmcp.config.reloads`, the reasons listed under **Reloads** below. |
 | `dbmcp.db.line` | The version line of the call's source server when it is one of the [Supported lines](/supported-versions#versions) of that release (for example `17`, `8.4`, `11.8`, or `3.54`), else `other`, whatever `dbmcp.db.tier` is (a fork reporting a listed line keeps it) |
 | `dbmcp.db.tier` | `supported`, `best_effort`, or `unsupported`, as on [Supported versions](/supported-versions#tiers); `unknown` when the version could not be read or did not match its `database.backend` |
@@ -71,7 +71,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 **Client name.** <Dbmcp /> takes the name each request's client reports (the MCP `clientInfo` name), trims it, and then sends `unknown` when it is empty, missing, or `rmcp` (the placeholder the MCP SDK fills in when a client sends none), `other` when it is longer than 64 bytes or contains any character outside printable ASCII, and the name itself otherwise. No client version is sent. Claude Desktop reports `local-agent-mode-<server>`, where `<server>` is the name you gave the <Dbmcp /> server in its config; <Dbmcp /> sends only `local-agent-mode`, never that name. One process sends at most eight distinct client names besides `unknown` and `other` (`local-agent-mode` counts as one); any further name is sent as `other`.
 
-**Config sample.** Each start picks one `dbmcp.config.key` and one source at random, each equally likely, and sends that source's effective state (never a configured value) with its `db.system.name`; `http.auth` is process-wide. Across many starts, each state's share estimates how common the setting is. With no random number available, a start sends none of the three.
+**Config sample.** Each start picks one `dbmcp.config.key` and one source at random, each equally likely, and sends that source's effective state (never a configured value) with its `db.system.name`; `http.auth` is process-wide. Across many starts, each state's share estimates how common the setting is. With no random number available, or with no source, a start sends none of the three.
 
 | Key | States |
 |-----|--------|

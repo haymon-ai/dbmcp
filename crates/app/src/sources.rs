@@ -242,6 +242,10 @@ impl Sources {
         self.listed.len()
     }
 
+    pub(crate) fn valid(&self) -> impl Iterator<Item = &Source> {
+        self.listed.iter().filter_map(|(listed, _)| listed.source.as_ref().ok())
+    }
+
     fn fingerprints(&self) -> Vec<(String, [u8; 32])> {
         self.listed
             .iter()

@@ -106,7 +106,7 @@ impl App {
     ///
     /// A config file may then set no source setting but `privacy.model`, and one from the
     /// environment is ignored with a warning. The catalog is followed even with `hotreload` off.
-    /// Telemetry stays off.
+    /// Telemetry counts the start with the sources whose settings are valid.
     pub fn catalog(mut self, catalog: impl Catalog, setup: Setup) -> Self {
         self.catalog = Some(Attached(Arc::new(catalog), setup));
         self

@@ -222,9 +222,9 @@ impl Instruments {
         }
     }
 
-    /// Installs `self` process-wide and counts one start; a second call keeps the first.
-    pub(crate) fn install(self, sources: usize, sample: Option<[KeyValue; 3]>) {
-        INSTRUMENTS.get_or_init(|| self).count_start(sources, sample);
+    /// Installs `self` process-wide; a second call keeps the first.
+    pub(crate) fn install(self) {
+        INSTRUMENTS.get_or_init(|| self);
     }
 
     pub(crate) fn count_start(&self, sources: usize, sample: Option<[KeyValue; 3]>) {
@@ -346,6 +346,12 @@ pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, trun
     }
 }
 
+pub(crate) fn count_start(sources: usize, sample: Option<[KeyValue; 3]>) {
+    if let Some(instruments) = INSTRUMENTS.get() {
+        instruments.count_start(sources, sample);
+    }
+}
+
 /// Records one statement's catalog rounds at a `backend` source.
 pub fn record_catalog_rounds(backend: Backend, rounds: u64) {
     if let Some(instruments) = INSTRUMENTS.get() {
@@ -397,7 +403,8 @@ pub(crate) fn db_system(backend: Backend) -> KeyValue {
 
 const fn source_count(sources: usize) -> &'static str {
     match sources {
-        ..=1 => "1",
+        0 => "0",
+        1 => "1",
         2 => "2",
         3..=5 => "3-5",
         _ => "6+",
@@ -845,7 +852,15 @@ mod tests {
 
     #[test]
     fn source_count_is_sent_in_buckets() {
-        for (sources, bucket) in [(1, "1"), (2, "2"), (3, "3-5"), (5, "3-5"), (6, "6+"), (40, "6+")] {
+        for (sources, bucket) in [
+            (0, "0"),
+            (1, "1"),
+            (2, "2"),
+            (3, "3-5"),
+            (5, "3-5"),
+            (6, "6+"),
+            (40, "6+"),
+        ] {
             let harness = Harness::new();
             harness.instruments.count_start(sources, None);
 

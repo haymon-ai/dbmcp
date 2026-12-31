@@ -63,6 +63,14 @@ impl Fleet {
         })))
     }
 
+    /// The sources whose settings are valid; none once a catalog is [followed](Fleet::follow).
+    pub(crate) fn valid(&self) -> Vec<&Source> {
+        match &self.0 {
+            Kind::Config(sources) => sources.valid().collect(),
+            Kind::Catalog(catalogued) => catalogued.follower.iter().flat_map(Follower::valid).collect(),
+        }
+    }
+
     /// Follows the catalog until `stop`; a config has nothing to follow.
     pub(crate) fn follow(&mut self, stop: CancellationToken) {
         if let Kind::Catalog(catalogued) = &mut self.0

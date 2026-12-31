@@ -123,7 +123,10 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     let load = move || spare.load(configured.sources.iter().filter_map(|source| source.privacy.as_ref()));
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),
-        Err(error) => return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry)),
+        Err(error) => {
+            dbmcp_telemetry::started(&config, &config.sources);
+            return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry));
+        }
     };
     let metrics = Metrics::default();
     let mut info = Implementation::new(app.name, app.version);
@@ -146,8 +149,12 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     );
     let fleet = match built.await {
         Ok(fleet) => fleet,
-        Err(error) => return Err(Failed::built(error, config, telemetry)),
+        Err(error) => {
+            dbmcp_telemetry::started(&config, &config.sources);
+            return Err(Failed::built(error, config, telemetry));
+        }
     };
+    dbmcp_telemetry::started(&config, fleet.valid());
     let readable = fleet.readable(app.readiness);
     let mut reloader = Reloader::new(start, process, server.clone(), fleet);
 
@@ -1153,6 +1160,117 @@ mod tests {
 
         assert!(matches!(ended, Err(crate::error::ErrorKind::Catalog(_))), "{ended:?}");
         assert!(settled.lock().expect("settled lock").is_empty());
+    }
+
+    /// Answers one HTTP request with `200` and sends its body.
+    fn collector() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let port = listener.local_addr().expect("a bound address").port();
+        let (sent, body) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("a request comes");
+            let mut reader = BufReader::new(stream);
+            let mut length = 0;
+            let mut line = String::new();
+            // The request line, each header, then the empty line.
+            while reader.read_line(&mut line).expect("a line") > 2 {
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().expect("a length");
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).expect("the whole body");
+            let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            reader.get_mut().write_all(answer).expect("the answer is sent");
+            sent.send(body).expect("the test waits");
+        });
+        (port, body)
+    }
+
+    /// Asserts that the collector got a `dbmcp.source.count` of `count`, one character.
+    fn assert_counted(body: &std::sync::mpsc::Receiver<Vec<u8>>, count: &str) {
+        let body = body.recv_timeout(Duration::from_secs(10)).expect("an export comes");
+        // An OTLP string attribute: the key, then the value in its `AnyValue`.
+        let attribute = [b"dbmcp.source.count\x12\x03\x0a\x01", count.as_bytes()].concat();
+        assert!(
+            body.windows(attribute.len()).any(|window| window == attribute),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+
+    /// A start with no source that exports to the collector at `port`.
+    fn exporting(port: u16) -> crate::reload::Start {
+        use dbmcp_types::telemetry::{Channel, Config, Destination, Sink};
+
+        let start = http_start(Vec::new(), None);
+        start.live.send_modify(|config| {
+            Arc::make_mut(config).telemetry = Ok(Config {
+                sink: Sink::Otlp,
+                destination: Destination::Own {
+                    endpoint: format!("http://127.0.0.1:{port}/v1/metrics"),
+                    headers: std::collections::BTreeMap::new(),
+                    ssl_ca: None,
+                    resource_attributes: std::collections::BTreeMap::new(),
+                },
+                channel: Channel::Direct,
+            });
+        });
+        start
+    }
+
+    #[tokio::test]
+    async fn a_start_with_a_catalog_counts_the_sources_whose_settings_are_valid() {
+        use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
+
+        let (port, body) = collector();
+        let start = exporting(port);
+        let sources = vec![listed("1", "one"), listed("2", "two"), broken("3", "three")];
+        let seed = Seed {
+            feed: Some(feed(Fake::new(sources), crate::Setup::FirstCall)),
+            ..Seed::for_test()
+        };
+        let app = crate::App::new("dbmcp", "0.0.0");
+
+        let Ok(mut serving) = super::build(&app, start, seed, crate::contributions::Contributions::default()).await
+        else {
+            panic!("the build fails");
+        };
+        serving.drain.cancel();
+        serving.close(None).await;
+
+        assert_counted(&body, "2");
+    }
+
+    #[tokio::test]
+    async fn a_failed_start_with_a_catalog_counts_a_start_with_no_source() {
+        use crate::follower::tests::{Fake, feed};
+
+        let (port, body) = collector();
+        let seed = Seed {
+            feed: Some(feed(Fake::default(), crate::Setup::FirstCall)),
+            ..Seed::for_test()
+        };
+        let app = crate::App::new("dbmcp", "0.0.0");
+
+        let Err(failed) = super::build(
+            &app,
+            exporting(port),
+            seed,
+            crate::contributions::Contributions::default(),
+        )
+        .await
+        else {
+            panic!("the build succeeds");
+        };
+        failed.answer().await;
+
+        assert_counted(&body, "0");
     }
 
     #[derive(Debug, Default)]

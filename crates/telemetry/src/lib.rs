@@ -4,7 +4,7 @@
 //! keeps its instruments process-wide; no global meter provider is installed,
 //! so no other crate can add data to the stream. Every recording function is a
 //! no-op until [`start`] succeeds; [`tool_call`] and [`connected`] ask for a
-//! throttled early export.
+//! throttled early export. The caller counts the start with [`started`].
 
 mod client;
 #[cfg(test)]
@@ -21,4 +21,4 @@ pub use instruments::{
     ExitReason, ReloadError, Server, ToolCall, connected, record_catalog_rounds, record_refusal, record_reload,
     tool_call, tool_output,
 };
-pub use telemetry::{Telemetry, start};
+pub use telemetry::{Telemetry, start, started};
