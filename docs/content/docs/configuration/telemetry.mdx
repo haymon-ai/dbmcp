@@ -39,7 +39,7 @@ Every instrument has delta temporality: each export carries what changed since t
 
 | Instrument | Kind | Unit | Records | Attributes |
 |------------|------|------|--------|------------|
-| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts and the sources are known | `dbmcp.source.count`, `dbmcp.config.key`, `dbmcp.config.state`, `db.system.name`, `network.transport` |
+| `dbmcp.process.starts` | Counter | `{start}` | +1 when telemetry starts | `dbmcp.source.count`, `dbmcp.config.key`, `dbmcp.config.state`, `db.system.name`, `network.transport` |
 | `dbmcp.process.exits` | Counter | `{exit}` | +1 just before the exit export | `dbmcp.exit.reason`, `network.transport` |
 | `dbmcp.process.ready` | Counter | `{start}` | +1 on the first successful tool call of the process | `db.system.name`, `dbmcp.db.line`, `dbmcp.db.tier`, `dbmcp.mcp.client.name`, `network.transport`, `mcp.protocol.version` |
 | `dbmcp.tool.calls` | Counter | `{call}` | +1 per tool call | `gen_ai.tool.name`, `db.system.name`, `error.type`, `dbmcp.mcp.client.name`, `network.transport` |

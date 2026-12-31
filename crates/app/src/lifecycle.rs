@@ -119,19 +119,12 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
         spare,
         tool_changes,
     } = seed;
-    // A catalog's sources are known only once it is read; a start that fails before counts none.
-    let catalog = feed.is_some();
-    if !catalog {
-        dbmcp_telemetry::started(&config, &config.sources);
-    }
     let configured = Arc::clone(&config);
     let load = move || spare.load(configured.sources.iter().filter_map(|source| source.privacy.as_ref()));
     let process = match blocking(load).await {
         Ok(process) => Arc::new(process),
         Err(error) => {
-            if catalog {
-                dbmcp_telemetry::started(&config, []);
-            }
+            dbmcp_telemetry::started(&config, &config.sources);
             return Err(Failed::built(SourceError::Privacy(error).into(), config, telemetry));
         }
     };
@@ -157,15 +150,11 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
     let fleet = match built.await {
         Ok(fleet) => fleet,
         Err(error) => {
-            if catalog {
-                dbmcp_telemetry::started(&config, []);
-            }
+            dbmcp_telemetry::started(&config, &config.sources);
             return Err(Failed::built(error, config, telemetry));
         }
     };
-    if let Some(sources) = fleet.catalogued() {
-        dbmcp_telemetry::started(&config, sources);
-    }
+    dbmcp_telemetry::started(&config, fleet.valid());
     let readable = fleet.readable(app.readiness);
     let mut reloader = Reloader::new(start, process, server.clone(), fleet);
 
@@ -1173,13 +1162,14 @@ mod tests {
         assert!(settled.lock().expect("settled lock").is_empty());
     }
 
-    /// Answers one HTTP request with `200` and returns its body.
-    fn collector() -> (u16, std::thread::JoinHandle<Vec<u8>>) {
+    /// Answers one HTTP request with `200` and sends its body.
+    fn collector() -> (u16, std::sync::mpsc::Receiver<Vec<u8>>) {
         use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
         let port = listener.local_addr().expect("a bound address").port();
-        let body = std::thread::spawn(move || {
+        let (sent, body) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             let (stream, _) = listener.accept().expect("a request comes");
             let mut reader = BufReader::new(stream);
             let mut length = 0;
@@ -1197,9 +1187,21 @@ mod tests {
             reader.read_exact(&mut body).expect("the whole body");
             let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
             reader.get_mut().write_all(answer).expect("the answer is sent");
-            body
+            sent.send(body).expect("the test waits");
         });
         (port, body)
+    }
+
+    /// Asserts that the collector got a `dbmcp.source.count` of `count`, one character.
+    fn assert_counted(body: &std::sync::mpsc::Receiver<Vec<u8>>, count: &str) {
+        let body = body.recv_timeout(Duration::from_secs(10)).expect("an export comes");
+        // An OTLP string attribute: the key, then the value in its `AnyValue`.
+        let attribute = [b"dbmcp.source.count\x12\x03\x0a\x01", count.as_bytes()].concat();
+        assert!(
+            body.windows(attribute.len()).any(|window| window == attribute),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
     }
 
     /// A start with no source that exports to the collector at `port`.
@@ -1242,14 +1244,7 @@ mod tests {
         serving.drain.cancel();
         serving.close(None).await;
 
-        let body = body.join().expect("the collector ends");
-        // An OTLP string attribute: the key, then the value in its `AnyValue`.
-        let two = b"dbmcp.source.count\x12\x03\x0a\x012";
-        assert!(
-            body.windows(two.len()).any(|window| window == two),
-            "{}",
-            String::from_utf8_lossy(&body)
-        );
+        assert_counted(&body, "2");
     }
 
     #[tokio::test]
@@ -1275,14 +1270,7 @@ mod tests {
         };
         failed.answer().await;
 
-        let body = body.join().expect("the collector ends");
-        // An OTLP string attribute: the key, then the value in its `AnyValue`.
-        let none = b"dbmcp.source.count\x12\x03\x0a\x010";
-        assert!(
-            body.windows(none.len()).any(|window| window == none),
-            "{}",
-            String::from_utf8_lossy(&body)
-        );
+        assert_counted(&body, "0");
     }
 
     #[derive(Debug, Default)]

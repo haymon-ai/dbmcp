@@ -80,7 +80,6 @@ impl Follower {
         Ok(follower)
     }
 
-    /// The sources whose settings are valid.
     pub(crate) fn valid(&self) -> impl Iterator<Item = &Source> {
         self.sources.valid()
     }

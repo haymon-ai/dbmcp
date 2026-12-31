@@ -115,10 +115,9 @@ pub fn start(config: &Config) -> Telemetry {
     }
 }
 
-/// Counts `dbmcp.process.starts` with the number of `sources` and one sampled setting of one of them.
+/// Counts `dbmcp.process.starts` for a process that serves `sources`.
 ///
-/// Call it once per process, when the sources it serves are known: those of
-/// `config`, or those kept outside it, or none when the start fails before
+/// Call it once per process; pass no source when the start fails before
 /// they are known. Does nothing until [`start`] succeeds.
 pub fn started<'a>(config: &Config, sources: impl IntoIterator<Item = &'a Source>) {
     let sources: Vec<&Source> = sources.into_iter().collect();
@@ -262,6 +261,7 @@ mod tests {
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
+    use opentelemetry_proto::tonic::metrics::v1::Metric;
     use opentelemetry_proto::tonic::metrics::v1::metric::Data;
     use prost::Message as _;
 
@@ -453,15 +453,18 @@ mod tests {
         assert_eq!(seen.header("content-type"), Some("application/x-protobuf"));
     }
 
-    fn metric_names(body: &[u8]) -> Vec<String> {
+    fn metrics(body: &[u8]) -> Vec<Metric> {
         let request = ExportMetricsServiceRequest::decode(body).expect("body decodes");
         request
             .resource_metrics
-            .iter()
-            .flat_map(|resource| &resource.scope_metrics)
-            .flat_map(|scope| &scope.metrics)
-            .map(|metric| metric.name.clone())
+            .into_iter()
+            .flat_map(|resource| resource.scope_metrics)
+            .flat_map(|scope| scope.metrics)
             .collect()
+    }
+
+    fn metric_names(body: &[u8]) -> Vec<String> {
+        metrics(body).into_iter().map(|metric| metric.name).collect()
     }
 
     fn hourly(provider: SdkMeterProvider) -> (Telemetry, Instruments) {
@@ -565,13 +568,10 @@ mod tests {
         assert_eq!(collector.seen().len(), 1, "the exit export alone");
     }
 
-    fn source(backend: Backend) -> Source {
+    fn source() -> Source {
         Source {
             id: SourceId::default(),
-            database: database::Config {
-                backend,
-                ..database::Config::default()
-            },
+            database: database::Config::default(),
             privacy: None,
             ssh: None,
         }
@@ -589,22 +589,17 @@ mod tests {
 
     /// The `dbmcp.source.count` of each `dbmcp.process.starts` point.
     fn source_counts(body: &[u8]) -> Vec<String> {
-        let request = ExportMetricsServiceRequest::decode(body).expect("body decodes");
-        let metrics = request
-            .resource_metrics
-            .iter()
-            .flat_map(|resource| &resource.scope_metrics)
-            .flat_map(|scope| &scope.metrics);
-        metrics
+        metrics(body)
+            .into_iter()
             .filter(|metric| metric.name == "dbmcp.process.starts")
-            .filter_map(|metric| match &metric.data {
-                Some(Data::Sum(sum)) => Some(&sum.data_points),
+            .filter_map(|metric| match metric.data {
+                Some(Data::Sum(sum)) => Some(sum.data_points),
                 _ => None,
             })
             .flatten()
-            .flat_map(|point| &point.attributes)
+            .flat_map(|point| point.attributes)
             .filter(|attribute| attribute.key == "dbmcp.source.count")
-            .filter_map(|attribute| match attribute.value.clone()?.value? {
+            .filter_map(|attribute| match attribute.value?.value? {
                 Value::StringValue(count) => Some(count),
                 _ => None,
             })
@@ -615,7 +610,7 @@ mod tests {
     fn a_config_without_sources_starts_and_counts_the_sources_it_is_told() {
         let collector = Collector::start(Answer::status(200));
         let config = serving(Vec::new(), Ok(collector::config(&collector.url())));
-        let sources = [source(Backend::Sqlite), source(Backend::Postgres)];
+        let sources = [source(), source()];
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         runtime.block_on(async {
@@ -639,7 +634,7 @@ mod tests {
     #[test]
     fn a_start_that_is_not_counted_exports_no_start() {
         let collector = Collector::start(Answer::status(200));
-        let config = serving(vec![source(Backend::Sqlite)], Ok(collector::config(&collector.url())));
+        let config = serving(vec![source()], Ok(collector::config(&collector.url())));
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         runtime.block_on(async { start(&config).shutdown(ExitReason::Stopped).await });

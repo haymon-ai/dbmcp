@@ -4,8 +4,7 @@
 //! keeps its instruments process-wide; no global meter provider is installed,
 //! so no other crate can add data to the stream. Every recording function is a
 //! no-op until [`start`] succeeds; [`tool_call`] and [`connected`] ask for a
-//! throttled early export. The caller counts the start with [`started`], once
-//! it knows its sources.
+//! throttled early export. The caller counts the start with [`started`].
 
 mod client;
 #[cfg(test)]

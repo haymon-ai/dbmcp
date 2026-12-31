@@ -346,7 +346,6 @@ pub fn tool_output(name: Cow<'static, str>, backend: Backend, chars: usize, trun
     }
 }
 
-/// Counts one start of a process that serves `sources` sources.
 pub(crate) fn count_start(sources: usize, sample: Option<[KeyValue; 3]>) {
     if let Some(instruments) = INSTRUMENTS.get() {
         instruments.count_start(sources, sample);

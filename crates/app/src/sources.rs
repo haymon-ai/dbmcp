@@ -242,7 +242,6 @@ impl Sources {
         self.listed.len()
     }
 
-    /// The listed sources whose settings are valid.
     pub(crate) fn valid(&self) -> impl Iterator<Item = &Source> {
         self.listed.iter().filter_map(|(listed, _)| listed.source.as_ref().ok())
     }
