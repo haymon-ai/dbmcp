@@ -252,7 +252,12 @@ impl App {
     /// A panic in it counts as `None`; its payload may quote values, so it is dropped unread.
     pub(crate) async fn fallback(&self) -> Option<Vec<Document>> {
         let storage = self.storage.as_ref()?;
-        AssertUnwindSafe(storage.fallback()).catch_unwind().await.ok().flatten()
+        // Called inside the future, so a panic before it returns its future is caught too.
+        AssertUnwindSafe(async { storage.fallback().await })
+            .catch_unwind()
+            .await
+            .ok()
+            .flatten()
     }
 
     /// Loads the storage and the config, then starts tracing.

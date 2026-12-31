@@ -75,7 +75,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// Write it as `async fn init`. It has no time limit, so bound any network
     /// call. A refusal or a panic ends the start, naming the extension; no later one runs.
     /// With a [`Storage::fallback`](crate::Storage::fallback), every extension runs
-    /// `init` once more on the fallback's config instead.
+    /// `init` once more on the fallback's config instead. Nothing stops what the
+    /// first `init` started, so keep it in `self` and reuse or end it there.
     ///
     /// Check section values in [`Configuration::validate`] instead: a hotreload never runs `init`.
     ///

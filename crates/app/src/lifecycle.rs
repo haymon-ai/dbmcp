@@ -9,7 +9,7 @@
 //! only once it is done. A failed or panicked start step ends the process
 //! [`Failed`], answered once. Before the sources build, the first such failure
 //! starts again once on the storage's fallback, if it has one ([`Retry`]); if
-//! that fails too, the first failure is answered. A panicked live step leaves
+//! that fails too before the sources build, the first failure is answered. A panicked live step leaves
 //! the step it began in, and what serves still drains and closes in order. A reload runs inside
 //! its step, raced against the stop signal and the transport's end, so neither
 //! waits for it; either drops it.

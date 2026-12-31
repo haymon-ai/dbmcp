@@ -48,7 +48,8 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// [`Extension::init`](crate::Extension::init) fails; a failure once the
     /// sources build, a failed bind included, does not ask. The start then runs
     /// again on these documents, and fails with the first failure if they fail
-    /// too. They serve until the next change. `None`, the default, fails the start.
+    /// too before the sources build; a later failure is answered as its own.
+    /// They serve until the next change. `None`, the default, fails the start.
     fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
         Box::pin(async { None })
     }
@@ -77,7 +78,8 @@ pub(crate) struct Stored {
     load: Load,
     /// The last load has not applied yet.
     unsettled: bool,
-    /// Why the start left the newest documents for the fallback's.
+    /// Why the start left the newest documents for the fallback's; cleared once the storage loads again.
+    /// Until then no reload settles: it applied the fallback, not the last load.
     left: Option<&'static str>,
 }
 
@@ -138,6 +140,7 @@ impl Stored {
         if self.load != Load::Current
             && let Some(storage) = &self.storage
         {
+            self.left = None;
             let loaded = storage.load().await;
             self.load = if loaded.is_ok() { Load::Current } else { Load::Failed };
             self.documents = loaded?;
@@ -147,21 +150,28 @@ impl Stored {
 
     /// Tells the storage how the start ended once the transport listens; `broken`: ids of the broken sources.
     pub(crate) fn started(&mut self, broken: Vec<String>) {
-        let outcome = match self.left {
-            Some(kind) => ReloadOutcome::Refused {
-                kind,
-                pending_restart: Vec::new(),
-            },
-            None => ReloadOutcome::Applied {
+        let Some(kind) = self.left else {
+            self.settled(&ReloadOutcome::Applied {
                 pending_restart: Vec::new(),
                 broken,
-            },
+            });
+            return;
         };
-        self.settled(&outcome);
+        if self.unsettled
+            && let Some(storage) = &self.storage
+        {
+            storage.settled(&ReloadOutcome::Refused {
+                kind,
+                pending_restart: Vec::new(),
+            });
+        }
     }
 
     /// Tells the storage how its last load ended, until it applies.
     pub(crate) fn settled(&mut self, outcome: &ReloadOutcome) {
+        if self.left.is_some() {
+            return;
+        }
         if self.unsettled
             && let Some(storage) = &self.storage
         {
@@ -226,6 +236,10 @@ mod tests {
         };
 
         stored.started(Vec::new());
+        // A reload of the config files applies the fallback, not the newest documents.
+        stored.settled(&applied);
+        stored.load = super::Load::Due;
+        stored.documents().now_or_never().expect("ready").expect("loads");
         stored.settled(&applied);
         stored.settled(&applied);
 
