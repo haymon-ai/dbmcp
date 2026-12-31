@@ -3,7 +3,6 @@
 use std::fmt;
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
-use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +28,7 @@ use crate::lifecycle::Seed;
 use crate::panic;
 use crate::phase::Status;
 use crate::reload::{Start, Watched};
+use crate::spare::Spare;
 use crate::storage::{Storage, Stored};
 use crate::{lifecycle, logging};
 
@@ -349,9 +349,12 @@ impl App {
             return Err(refused("extension", problems));
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
-        let spare = self.catalog.is_some() || !loaded.broken.is_empty();
         let seed = Seed {
-            model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
+            spare: Spare::new(
+                loaded.entries.model(),
+                self.catalog.is_some(),
+                !loaded.broken.is_empty(),
+            ),
             broken: loaded.broken,
             feed: self.catalog.take().map(|Attached(catalog, setup)| Feed {
                 catalog,

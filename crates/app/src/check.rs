@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::io::Write as _;
-use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -12,6 +11,7 @@ use dbmcp_types::privacy;
 
 use crate::extension::Checker;
 use crate::reload::blocking;
+use crate::spare::Spare;
 
 /// Why a config failed its check.
 ///
@@ -188,15 +188,7 @@ impl Inputs {
         if start {
             return Ok(());
         }
-        // A catalog's sources need the start's model; without a catalog it is only a spare.
-        let spare = privacy::Config {
-            model: loaded
-                .entries
-                .model()
-                .filter(|_| self.options.catalog)
-                .map(Path::to_path_buf),
-            ..privacy::Config::default()
-        };
+        let spare = Spare::new(loaded.entries.model(), self.options.catalog, !loaded.broken.is_empty());
         // A model already in memory needs no file.
         let unloaded = |privacy: &&privacy::Config| match stage {
             Stage::Reload(process) => !process.loaded(privacy),
@@ -207,7 +199,7 @@ impl Inputs {
             .sources
             .iter()
             .filter_map(|source| source.privacy.as_ref())
-            .chain([&spare])
+            .chain(spare.checked())
             .filter(unloaded);
         Process::check(configs).map_err(|error| CheckError::Model {
             reason: error.to_string(),
@@ -252,7 +244,7 @@ pub(crate) fn report(checked: &Result<(Loaded, Sections), CheckError>) -> ExitCo
 
 /// Writes every file a model check looks for into `dir`, each empty.
 #[cfg(test)]
-pub(crate) fn model_files(dir: &Path) {
+pub(crate) fn model_files(dir: &std::path::Path) {
     for name in ["config.json", "tokenizer.json", "model.onnx"] {
         std::fs::write(dir.join(name), "").expect("write model file");
     }
