@@ -242,11 +242,10 @@ impl Guards {
     }
 }
 
-/// How long all [`CallGuard`]s together may take to decide on one call.
+/// How long all [`CallGuard`]s together may take to decide on one call or listed tool.
 ///
-/// The time counts from the first guard asked, for each call and for each tool
-/// listed; a guard asked later gets what the earlier ones left. Bounded because
-/// rmcp reads no cancel or EOF from stdio during `initialize`.
+/// A guard asked later gets what the earlier ones left. Bounded because rmcp
+/// reads no cancel or EOF from stdio during `initialize`.
 pub const GUARD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Shared with [`Verdict::hide`], so a hidden tool reads as an unknown one.
@@ -280,7 +279,6 @@ mod tests {
         assert_eq!(guards.visible(offered).await, ["read"]);
     }
 
-    /// Guard that allows after the time it holds.
     struct Takes(Duration);
 
     impl CallGuard for Takes {

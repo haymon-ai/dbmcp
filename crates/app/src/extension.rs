@@ -178,11 +178,10 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// the transport has ended and [`CallObserver::on_call`] has seen every
     /// call, unless one still runs a second after closing began.
     ///
-    /// All extensions close at the same time, beside the connection pools. At
-    /// `deadline` the app stops waiting: whatever is unwritten then is lost. It
-    /// is 3 seconds after closing began, so the wait for the last calls has
-    /// already used part of it. A panic or a timeout is logged and changes
-    /// nothing else.
+    /// All extensions close at the same time, beside the connection pools,
+    /// until `deadline`: 3 seconds after closing began, the wait for the last
+    /// calls included. Whatever is unwritten then is lost. A panic or a timeout
+    /// is logged and changes nothing else.
     fn close(&self, deadline: Instant) -> impl Future<Output = ()> + Send {
         let _ = deadline;
         async {}
