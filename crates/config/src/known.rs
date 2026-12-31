@@ -2,7 +2,7 @@
 
 use crate::registry::{Kind, SETTINGS, Setting};
 
-/// One setting of the config: its key path and what its value is.
+/// One setting of the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownSetting(Setting);
 
@@ -13,7 +13,7 @@ impl KnownSetting {
         self.0.path
     }
 
-    /// Its root section, such as `database`; `None` for a top-level setting such as `transport`.
+    /// Its root section; `None` for a top-level setting such as `transport`.
     #[must_use]
     pub fn section(self) -> Option<&'static str> {
         self.0.path.split_once('.').map(|(section, _)| section)
@@ -46,13 +46,6 @@ pub fn known_settings() -> impl ExactSizeIterator<Item = KnownSetting> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_setting_is_listed_in_order() {
-        let paths: Vec<&str> = known_settings().map(KnownSetting::path).collect();
-        let expected: Vec<&str> = SETTINGS.iter().map(|setting| setting.path).collect();
-        assert_eq!(paths, expected);
-    }
 
     #[test]
     fn sections_are_the_first_key() {

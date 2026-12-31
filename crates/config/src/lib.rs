@@ -4,8 +4,7 @@
 //! optional env files, and optional YAML config files.
 //!
 //! [`load_with`] also returns root [`Sections`] a caller owns; [`schema`]
-//! exports the editor schema with them. [`known_settings`] lists every setting,
-//! with its section and whether it is a secret or a file.
+//! exports the editor schema with them.
 //!
 //! Settings resolve with this precedence: non-empty process env > the
 //! last env file's value, if non-empty > the last config file's value >

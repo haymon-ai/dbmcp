@@ -40,7 +40,7 @@ impl fmt::Debug for Entries {
 }
 
 impl Entries {
-    /// The settings [`check`](Self::check) takes as `secrets`: every secret a source can set.
+    /// Paths of the secrets a source can set, as [`check`](Self::check) takes them.
     pub const SECRETS: [&str; 4] = [
         registry::DB_PASSWORD.path,
         registry::PRIVACY_KEY.path,

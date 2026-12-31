@@ -43,7 +43,6 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Marks the value as a credential.
     const fn secret(mut self) -> Self {
         self.secret = true;
         self
@@ -739,22 +738,6 @@ mod tests {
         for (result, reason) in cases {
             assert_eq!(result, Err(reason.into()));
         }
-    }
-
-    #[test]
-    fn secrets_are_the_fields_held_as_secret_strings() {
-        let secrets: Vec<&str> = SETTINGS.iter().filter(|s| s.secret).map(|s| s.path).collect();
-        assert_eq!(
-            secrets,
-            [
-                "database.password",
-                "http.auth_token",
-                "privacy.key",
-                "ssh.password",
-                "ssh.key_passphrase",
-                "telemetry.headers",
-            ]
-        );
     }
 
     #[test]

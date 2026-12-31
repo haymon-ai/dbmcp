@@ -1,8 +1,7 @@
 //! The dbmcp application: [`App::run`] runs the whole process from a synchronous `main`.
 //!
 //! A build with its own arguments extends [`command`] and calls [`App::run_with`].
-//! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here,
-//! and [`known_settings`], which tells a caller's store which settings are secrets or files.
+//! The types an [`Extension`], [`Storage`] or [`Catalog`] names are re-exported here.
 
 mod announcer;
 mod answer;

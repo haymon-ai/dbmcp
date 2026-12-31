@@ -393,6 +393,8 @@ pub(crate) mod tests {
         for setting in SETTINGS {
             let schema = property(&document, setting.path).unwrap_or_else(|| panic!("{} missing", setting.path));
             let path = setting.path;
+            let write_only = setting.secret.then_some(&Value::Bool(true));
+            assert_eq!(schema.get("writeOnly"), write_only, "{path}");
             match setting.kind {
                 Kind::Text | Kind::Path { .. } => assert_eq!(types(schema), ["string", "null"], "{path}"),
                 Kind::Bool => assert_eq!(types(schema), ["boolean", "string", "null"], "{path}"),
@@ -438,16 +440,6 @@ pub(crate) mod tests {
         {
             assert_eq!(section["additionalProperties"], false);
             assert_eq!(types(section), ["object", "null"]);
-        }
-    }
-
-    #[test]
-    fn exactly_the_secrets_are_write_only() {
-        let document = document();
-        for setting in SETTINGS {
-            let schema = property(&document, setting.path).unwrap_or_else(|| panic!("{} missing", setting.path));
-            let write_only = setting.secret.then_some(&Value::Bool(true));
-            assert_eq!(schema.get("writeOnly"), write_only, "{}", setting.path);
         }
     }
 
