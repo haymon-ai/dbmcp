@@ -9,12 +9,11 @@ use futures_util::future::join_all;
 use tokio::time::{Instant, timeout_at};
 use tracing::warn;
 
-use crate::extension::Extension;
-use crate::storage::BoxFuture;
+use crate::extension::{self, Extension, Plugged};
 
 /// An initialised extension whose contribution is still to be read.
 pub(crate) struct Contributor {
-    hooks: Arc<dyn Hooks>,
+    hooks: Arc<dyn Plugged>,
     /// [`Extension::authenticates`] for its start sections.
     authenticates: bool,
 }
@@ -22,7 +21,7 @@ pub(crate) struct Contributor {
 impl Contributor {
     pub(crate) fn new<T: Extension>(extension: Arc<T>, authenticates: bool) -> Self {
         Self {
-            hooks: extension,
+            hooks: extension::initialised(extension),
             authenticates,
         }
     }
@@ -43,41 +42,7 @@ pub(crate) struct Contribution {
     authenticates: bool,
     guard: Option<Arc<dyn CallGuard>>,
     observer: Option<Arc<dyn CallObserver>>,
-    hooks: Arc<dyn Hooks>,
-}
-
-trait Hooks: Send + Sync {
-    fn name(&self) -> &'static str;
-
-    fn guard(&self) -> Option<Arc<dyn CallGuard>>;
-
-    fn observer(&self) -> Option<Arc<dyn CallObserver>>;
-
-    fn route(&self, router: axum::Router) -> axum::Router;
-
-    fn close(&self) -> BoxFuture<'_, ()>;
-}
-
-impl<T: Extension> Hooks for T {
-    fn name(&self) -> &'static str {
-        std::any::type_name::<T>()
-    }
-
-    fn guard(&self) -> Option<Arc<dyn CallGuard>> {
-        Extension::guard(self)
-    }
-
-    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
-        Extension::observer(self)
-    }
-
-    fn route(&self, router: axum::Router) -> axum::Router {
-        Extension::route(self, router)
-    }
-
-    fn close(&self) -> BoxFuture<'_, ()> {
-        Box::pin(Extension::close(self))
-    }
+    hooks: Arc<dyn Plugged>,
 }
 
 /// Every extension's [`Contribution`], in plug-in order.
