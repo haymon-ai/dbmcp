@@ -266,30 +266,30 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
             } else {
                 keys.join(".")
             };
-            let mut reason = reason(kind, &node.value);
-            // `key:` reads as unset elsewhere, so name the form that sets it.
-            if let (ErrorKind::Type { want, .. }, Node::Null, Some(token)) =
-                (kind, &node.value, error.instance_location.tokens.last())
-                && want.contains(Type::Object)
-            {
-                let form = match token {
-                    InstanceToken::Prop(key) => format!("{key}: {{}}"),
-                    InstanceToken::Item(_) => "- {}".to_owned(),
-                };
-                reason = format!("{reason}; write `{form}`");
-            }
-            push(node.referenced, path, reason);
+            let last = error.instance_location.tokens.last();
+            push(node.referenced, path, reason(kind, &node.value, last));
         }
     }
 }
 
-/// Renders a value-free reason for a violation of `kind` by `value`.
-fn reason(kind: &ErrorKind<'_, '_>, value: &Node) -> String {
+/// Renders a value-free reason for a violation of `kind` by `value`, found at `token` in its parent.
+fn reason(kind: &ErrorKind<'_, '_>, value: &Node, token: Option<&InstanceToken<'_>>) -> String {
     if let Node::Unsupported(tag) = value {
         return unsupported_tag(tag);
     }
     match kind {
-        ErrorKind::Type { want, .. } => format!("expected {}, found {}", expected_types(*want), value.kind()),
+        ErrorKind::Type { want, .. } => {
+            let reason = format!("expected {}, found {}", expected_types(*want), value.kind());
+            match (value, token) {
+                (Node::Null, Some(InstanceToken::Prop(key))) if want.contains(Type::Object) => {
+                    format!("{reason}; write `{key}: {{}}`")
+                }
+                (Node::Null, Some(InstanceToken::Item(_))) if want.contains(Type::Object) => {
+                    format!("{reason}; write `- {{}}`")
+                }
+                _ => reason,
+            }
+        }
         // Only `sources` sets a minimum.
         ErrorKind::MinProperties { .. } => "must list at least one source".to_owned(),
         kind => {
@@ -540,7 +540,7 @@ pub(crate) mod tests {
                 "properties": { "name": { "type": "array" } },
             } } },
         } });
-        let root = node::parse("ext:\n  items:\n    - name: s3cret\n      nmae: x\n").expect("valid yaml");
+        let root = node::parse("ext:\n  items:\n    - name: s3cret\n      nmae: x\n    -\n").expect("valid yaml");
         let mut errors: Vec<String> = validate(
             &root,
             Path::new("f.yaml"),
@@ -555,6 +555,7 @@ pub(crate) mod tests {
             [
                 "f.yaml:3:13: ext.items.0.name: expected sequence, found string",
                 "f.yaml:4:7: ext.items.0.nmae: unknown field",
+                "f.yaml:5:6: ext.items.1: expected mapping, found null; write `- {}`",
             ]
         );
     }
