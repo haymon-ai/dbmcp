@@ -4,13 +4,21 @@
 //! `${VAR:-default}` / `${VAR-default}`, `${VAR:+alt}` / `${VAR+alt}`,
 //! `${VAR:?err}` / `${VAR?err}`, nesting inside the default and alternate
 //! text, and `$$` as a literal `$`. A `$` followed by anything else
-//! stays literal; a malformed `${` is an error. Unset plain references
-//! become `""` and are reported back so the caller can warn.
+//! stays literal; a malformed `${` is an error, and so is a branch nested
+//! deeper than [`MAX_DEPTH`]. Unset plain references become `""` and are
+//! reported back so the caller can warn.
+//!
+//! [`variables`] and [`is_reference`] read a template by the same grammar.
+
+use std::collections::BTreeSet;
+
+/// Most levels a default, alternate or required-error text can nest: each level is a stack frame.
+pub const MAX_DEPTH: usize = 32;
 
 /// A substitution that cannot be completed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TemplateError {
-    /// A `${` that does not form a valid reference.
+    /// A `${` that does not form a valid reference, or a branch nested deeper than [`MAX_DEPTH`].
     #[error("invalid interpolation format; escape a literal $ as $$")]
     Invalid,
 
@@ -44,6 +52,46 @@ pub type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 ///
 /// Returns the first [`TemplateError`] in `template`.
 pub fn substitute(template: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -> Result<String, TemplateError> {
+    walk(template, 0, &mut Visit::Resolve { lookup, unset })
+}
+
+/// Every variable name `template` can read, in any branch: the most [`substitute`] looks up under any env.
+///
+/// # Errors
+///
+/// Returns [`TemplateError::Invalid`] for a malformed `${` or too deep a nest in any branch,
+/// also in one [`substitute`] skips.
+pub fn variables(template: &str) -> Result<BTreeSet<String>, TemplateError> {
+    let mut names = BTreeSet::new();
+    walk(template, 0, &mut Visit::Collect(&mut names))?;
+    Ok(names)
+}
+
+/// Whether `template` is one plain reference, `$NAME` or `${NAME}`, and nothing else.
+#[must_use]
+pub fn is_reference(template: &str) -> bool {
+    let ([b'$', b'{', name @ .., b'}'] | [b'$', name @ ..]) = template.as_bytes() else {
+        return false;
+    };
+    name.first().copied().is_some_and(is_name_start) && name_end(name, 0) == name.len()
+}
+
+/// How a walk treats each reference.
+enum Visit<'a, 'b> {
+    /// Looks each name up and takes the branch its value selects.
+    Resolve {
+        lookup: Lookup<'a>,
+        unset: &'b mut Vec<String>,
+    },
+    /// Looks nothing up, takes every branch, and records each name.
+    Collect(&'b mut BTreeSet<String>),
+}
+
+/// `depth` counts the operator texts around `template`.
+fn walk(template: &str, depth: usize, visit: &mut Visit<'_, '_>) -> Result<String, TemplateError> {
+    if depth > MAX_DEPTH {
+        return Err(TemplateError::Invalid);
+    }
     let bytes = template.as_bytes();
     let mut out = String::with_capacity(template.len());
     let mut literal_start = 0;
@@ -61,11 +109,11 @@ pub fn substitute(template: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -
             }
             Some(&c) if is_name_start(c) => {
                 let end = name_end(bytes, i + 1);
-                out.push_str(&plain(&template[i + 1..end], lookup, unset));
+                out.push_str(&plain(&template[i + 1..end], visit));
                 i = end;
             }
             Some(b'{') => {
-                let (value, end) = braced(template, i, lookup, unset)?;
+                let (value, end) = braced(template, i, depth, visit)?;
                 out.push_str(&value);
                 i = end;
             }
@@ -84,8 +132,8 @@ pub fn substitute(template: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -
 fn braced(
     template: &str,
     start: usize,
-    lookup: Lookup<'_>,
-    unset: &mut Vec<String>,
+    depth: usize,
+    visit: &mut Visit<'_, '_>,
 ) -> Result<(String, usize), TemplateError> {
     let bytes = template.as_bytes();
     let name_start = start + 2;
@@ -100,91 +148,92 @@ fn braced(
         name_end
     };
     match bytes.get(op_start) {
-        Some(b'}') if op_start == name_end => Ok((plain(name, lookup, unset), name_end + 1)),
+        Some(b'}') if op_start == name_end => Ok((plain(name, visit), name_end + 1)),
         Some(b'-' | b'+' | b'?') => {
-            // The operator text is greedy and stops at a newline: the match
-            // runs to the last `}` on the line; text after the first balanced
-            // `}` is substituted again and appended.
-            let line_end = template[op_start..].find('\n').map_or(template.len(), |n| op_start + n);
-            let last = template[op_start + 1..line_end]
-                .rfind('}')
-                .map(|n| op_start + 1 + n)
-                .ok_or(TemplateError::Invalid)?;
-            let matched = &template[start..=last];
-            let (body, rest) = match first_brace_closing(matched) {
-                Some(close) => (&matched[2..close], &matched[close + 1..]),
-                None => (&matched[2..matched.len() - 1], ""),
-            };
-            let operator = &body[name.len()..];
+            let close = start + closing_brace(&template[start..]).ok_or(TemplateError::Invalid)?;
+            let operator = &template[name_end..close];
             let (op, arg) = if operator.starts_with(':') {
                 operator.split_at(2)
             } else {
                 operator.split_at(1)
             };
-            let value = apply(name, op, arg, lookup, unset)?;
-            let rest = substitute(rest, lookup, unset)?;
-            Ok((value + &rest, last + 1))
+            Ok((apply(name, op, arg, depth + 1, visit)?, close + 1))
         }
         _ => Err(TemplateError::Invalid),
     }
 }
 
-/// Applies one operator; `arg` is substituted only when it is used.
-fn apply(
-    name: &str,
-    op: &str,
-    arg: &str,
-    lookup: Lookup<'_>,
-    unset: &mut Vec<String>,
-) -> Result<String, TemplateError> {
+/// Applies one operator; `arg` is walked only when it is used.
+fn apply(name: &str, op: &str, arg: &str, depth: usize, visit: &mut Visit<'_, '_>) -> Result<String, TemplateError> {
+    let lookup = match visit {
+        Visit::Resolve { lookup, .. } => *lookup,
+        Visit::Collect(names) => {
+            names.insert(name.to_owned());
+            walk(arg, depth, visit)?;
+            return Ok(String::new());
+        }
+    };
     let value = lookup(name);
     let empty_or_unset = value.as_deref().is_none_or(str::is_empty);
     match op {
-        ":-" if empty_or_unset => substitute(arg, lookup, unset),
-        "-" if value.is_none() => substitute(arg, lookup, unset),
-        ":+" if !empty_or_unset => substitute(arg, lookup, unset),
-        "+" if value.is_some() => substitute(arg, lookup, unset),
-        ":?" if empty_or_unset => Err(missing(name, arg, lookup, unset)?),
-        "?" if value.is_none() => Err(missing(name, arg, lookup, unset)?),
+        ":-" if empty_or_unset => walk(arg, depth, visit),
+        "-" if value.is_none() => walk(arg, depth, visit),
+        ":+" if !empty_or_unset => walk(arg, depth, visit),
+        "+" if value.is_some() => walk(arg, depth, visit),
+        ":?" if empty_or_unset => Err(missing(name, arg, depth, visit)?),
+        "?" if value.is_none() => Err(missing(name, arg, depth, visit)?),
         _ => Ok(value.unwrap_or_default()),
     }
 }
 
 /// Checks that `arg` is a valid template, then keeps it as written in the error.
-fn missing(name: &str, arg: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -> Result<TemplateError, TemplateError> {
-    substitute(arg, lookup, unset)?;
+fn missing(name: &str, arg: &str, depth: usize, visit: &mut Visit<'_, '_>) -> Result<TemplateError, TemplateError> {
+    walk(arg, depth, visit)?;
     Ok(TemplateError::MissingRequired {
         name: name.to_owned(),
         reason: arg.to_owned(),
     })
 }
 
-fn plain(name: &str, lookup: Lookup<'_>, unset: &mut Vec<String>) -> String {
-    lookup(name).unwrap_or_else(|| {
-        unset.push(name.to_owned());
-        String::new()
-    })
+fn plain(name: &str, visit: &mut Visit<'_, '_>) -> String {
+    match visit {
+        Visit::Resolve { lookup, unset } => lookup(name).unwrap_or_else(|| {
+            unset.push(name.to_owned());
+            String::new()
+        }),
+        Visit::Collect(names) => {
+            names.insert(name.to_owned());
+            String::new()
+        }
+    }
 }
 
-/// Finds the `}` closing the first `{`, skipping the byte after each `{`.
-fn first_brace_closing(s: &str) -> Option<usize> {
+/// The `}` closing the first `{` on the first line of `s` (the byte after each `{` is skipped), else the last `}` on that line.
+fn closing_brace(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut open = 0_usize;
+    let mut last = None;
     let mut i = 0;
-    while i < bytes.len() {
+    while i < bytes.len() && bytes[i] != b'\n' {
         if bytes[i] == b'}' {
+            last = Some(i);
             open = open.saturating_sub(1);
             if open == 0 {
-                return Some(i);
+                break;
             }
         }
         if bytes[i] == b'{' {
             open += 1;
             i += 1;
+            match bytes.get(i) {
+                Some(b'}') => last = Some(i),
+                Some(b'\n') | None => break,
+                Some(_) => {}
+            }
         }
         i += 1;
     }
-    None
+    last
 }
 
 fn is_name_start(c: u8) -> bool {

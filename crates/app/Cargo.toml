@@ -12,6 +12,7 @@ repository.workspace = true
 axum = { workspace = true }
 dbmcp-cli = { workspace = true }
 dbmcp-config = { workspace = true }
+dbmcp-env = { workspace = true }
 dbmcp-mcp = { workspace = true }
 dbmcp-mysql = { workspace = true }
 dbmcp-policy = { workspace = true }

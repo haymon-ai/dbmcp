@@ -1,6 +1,6 @@
 //! `substitute`: every reference form, the error texts, and the unset report.
 
-use dbmcp_env::{TemplateError, substitute};
+use dbmcp_env::{MAX_DEPTH, TemplateError, substitute};
 
 fn defaults(name: &str) -> Option<String> {
     match name {
@@ -181,4 +181,17 @@ fn unicode_text_passes_through() {
 #[test]
 fn a_malformed_reason_is_still_invalid() {
     assert_eq!(sub("${UNSET_VAR:?${ }}"), Err(TemplateError::Invalid));
+}
+
+#[test]
+fn a_nest_resolves_to_the_depth_limit() {
+    let nest = |levels: usize| "${UNSET_VAR-".repeat(levels) + "x" + &"}".repeat(levels);
+    ok(&nest(MAX_DEPTH), "x");
+    assert_eq!(sub(&nest(MAX_DEPTH + 1)), Err(TemplateError::Invalid));
+    ok(&("${FOO-".repeat(20_000) + &"}".repeat(20_000)), "first");
+}
+
+#[test]
+fn a_long_line_of_references_resolves() {
+    ok(&"${UNSET_VAR-x}".repeat(100_000), &"x".repeat(100_000));
 }

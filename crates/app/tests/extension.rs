@@ -23,7 +23,8 @@ use dbmcp_app::{
     Announcer, App, Applied, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Catalog, Changes,
     Check, Config, Configuration, Decision, Document, Entries, ExposeSecret as _, Extension, ExtensionInit, Hub,
     Listed, LoadOptions, Readiness, Reconfigure, Refusal, ReloadOutcome, SecretString, Setup, Snapshot, Source,
-    Statement, Storage, Transport, Verdict, parse_yaml, probe_source,
+    Statement, Storage, TemplateError, Transport, Verdict, is_reference, parse_yaml, probe_source, substitute,
+    variables,
 };
 use dbmcp_testing::net::free_port;
 use schemars::JsonSchema;
@@ -462,6 +463,16 @@ fn assert_checks_shelf() {
     assert!(bad.listed(&entries)[0].source.is_err());
 }
 
+/// Reads a stored value by the `${}` grammar the loader resolves.
+fn assert_reads_the_grammar() {
+    let names = variables("a${B:-$C}").expect("a valid template");
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["B", "C"]);
+    assert_eq!(variables("${B"), Err(TemplateError::Invalid));
+    assert!(is_reference("${B}") && !is_reference("a${B}"));
+    let lookup = |name: &str| (name == "C").then(|| "c".to_owned());
+    assert_eq!(substitute("a${B:-$C}", &lookup, &mut Vec::new()).as_deref(), Ok("ac"));
+}
+
 /// A `tools/call` request that runs `sql`.
 fn query(tool: &str, sql: &str) -> String {
     json!({
@@ -700,6 +711,7 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
         return build();
     }
     assert_checks_shelf();
+    assert_reads_the_grammar();
     let dir = tempfile::tempdir().expect("temp dir");
     #[cfg_attr(not(unix), expect(unused_mut, reason = "only a signal stops the build"))]
     let mut server = Server::start(dir.path());

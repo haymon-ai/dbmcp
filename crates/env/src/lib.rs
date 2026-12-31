@@ -6,4 +6,4 @@ mod template;
 
 pub use file::{EnvFile, Parsed, parse};
 pub use layers::Layers;
-pub use template::{Lookup, TemplateError, substitute};
+pub use template::{Lookup, MAX_DEPTH, TemplateError, is_reference, substitute, variables};
