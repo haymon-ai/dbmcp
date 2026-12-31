@@ -1,11 +1,12 @@
 //! [`App`] and its entry points.
 
+use std::any::{TypeId, type_name};
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
 
 use dbmcp_cli::Invocation;
 use dbmcp_config::{Document, Entries, LoadOptions, Loaded, Sections};
@@ -31,9 +32,6 @@ use crate::reload::{Start, Watched};
 use crate::spare::Spare;
 use crate::storage::{Storage, Stored};
 use crate::{lifecycle, logging};
-
-/// Time limit on looking for a missing type's provider.
-const PROVIDER_SEARCH: Duration = Duration::from_secs(5);
 
 /// One dbmcp process, named by the binary's Cargo metadata.
 ///
@@ -67,6 +65,8 @@ pub struct App {
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     extensions: Vec<Box<dyn Plugged>>,
 
+    plugged: HashSet<TypeId>,
+
     pub(crate) status: watch::Sender<Status>,
 }
 
@@ -82,6 +82,7 @@ impl App {
             catalog: None,
             readiness: Readiness::default(),
             extensions: Vec::new(),
+            plugged: HashSet::new(),
             status: watch::Sender::new(Status::STARTING),
         }
     }
@@ -123,8 +124,17 @@ impl App {
         self
     }
 
-    /// Plugs in `extension`; call it once per extension.
-    pub fn extension(mut self, extension: impl Extension) -> Self {
+    /// Plugs in `extension`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an extension of the same type is plugged in already.
+    pub fn extension<E: Extension>(mut self, extension: E) -> Self {
+        assert!(
+            self.plugged.insert(TypeId::of::<E>()),
+            "`{}` is plugged in twice",
+            type_name::<E>()
+        );
         self.extensions.push(extension::plug(extension));
         self
     }
@@ -333,36 +343,15 @@ impl App {
         };
         let mut hub = Hub::default();
         let mut contributors = Vec::with_capacity(self.extensions.len());
-        let mut extensions = self.extensions.iter_mut();
-        while let Some(extension) = extensions.next() {
+        for extension in &mut self.extensions {
             let name = extension.name();
             // The payload may quote values, so it is dropped unread; the name tells which one.
-            let ended = AssertUnwindSafe(extension.init(init(), &mut hub))
+            let contributor = AssertUnwindSafe(extension.init(init(), &mut hub))
                 .catch_unwind()
                 .await
-                .unwrap_or_else(|_| Err(format!("`{name}` panicked in init")));
-            let Err(reason) = ended.map(|contributor| contributors.push(contributor)) else {
-                continue;
-            };
-            let mut problems = vec![reason];
-            if let Some(missed) = hub.missed(&problems[0]) {
-                // Only running an extension tells what it provides, so run the
-                // later ones to name the provider.
-                let search = async {
-                    for later in extensions {
-                        // A panic must not replace the reason the start failed.
-                        let _ = AssertUnwindSafe(later.init(init(), &mut hub)).catch_unwind().await;
-                        if let Some(provider) = hub.provider(missed) {
-                            return Some(provider);
-                        }
-                    }
-                    None
-                };
-                if let Ok(Some(provider)) = tokio::time::timeout(PROVIDER_SEARCH, search).await {
-                    problems.push(format!("plug in `{provider}` before it"));
-                }
-            }
-            return Err(refused("extension", problems));
+                .unwrap_or_else(|_| Err(format!("`{name}` panicked in init")))
+                .map_err(|reason| refused("extension", vec![reason]))?;
+            contributors.push(contributor);
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
         let seed = Seed {
@@ -861,15 +850,18 @@ mod tests {
     #[test]
     fn a_refused_init_fails_the_start_in_plug_in_order() {
         let seen = Arc::default();
+        let last = Listener::default();
+        let kept = Arc::clone(&last.0);
         let mut app = app()
             .extension(Witness("first", Arc::clone(&seen)))
             .extension(Refuser)
-            .extension(Witness("last", Arc::clone(&seen)));
+            .extension(last);
 
         let error = prepare(&mut app, "").expect_err("refused");
 
         assert_eq!(error.to_string(), "extension: refuser: needs the http transport");
         assert_eq!(*seen.lock().expect("lock"), ["first"]);
+        assert!(kept.lock().expect("lock").is_none(), "no later extension initialises");
     }
 
     #[test]
@@ -966,40 +958,52 @@ mod tests {
     }
 
     #[test]
-    fn a_requirement_provided_later_fails_the_start_naming_both_extensions() {
+    fn a_missing_requirement_fails_the_start_and_runs_no_later_init() {
         let seen = Arc::default();
         let mut app = app()
             .extension(Gate::default())
-            .extension(Refuser)
-            .extension(Faulty)
-            .extension(Issuer)
-            .extension(Witness("last", Arc::clone(&seen)));
+            .extension(Witness("last", Arc::clone(&seen)))
+            .extension(Issuer);
 
         let error = prepare(&mut app, "").expect_err("refused");
 
         assert_eq!(
             error.to_string(),
-            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`, \
-             which no extension plugged in before it provides; \
-             plug in `dbmcp_app::app::tests::Issuer` before it"
+            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`; \
+             plug its provider in before `dbmcp_app::app::tests::Gate`"
         );
-        assert!(
-            seen.lock().expect("lock").is_empty(),
-            "the search stops at the provider"
-        );
+        assert!(seen.lock().expect("lock").is_empty());
+    }
+
+    #[derive(Debug, Default)]
+    struct Usher(Arc<Mutex<Vec<Option<Badge>>>>);
+
+    impl Extension for Usher {
+        type Config = ();
+
+        async fn init(&mut self, _: ExtensionInit<()>, hub: &mut Hub) -> Result<(), String> {
+            self.0.lock().expect("lock").push(hub.get::<Badge>());
+            hub.provide(Badge(3))?;
+            self.0.lock().expect("lock").push(hub.get::<Badge>());
+            Ok(())
+        }
     }
 
     #[test]
-    fn a_requirement_nothing_provides_fails_the_start() {
-        let mut app = app().extension(Gate::default()).extension(Parting);
+    fn an_extension_starts_without_a_type_it_only_asks_for() {
+        let usher = Usher::default();
+        let kept = Arc::clone(&usher.0);
+        let mut app = app().extension(usher);
 
-        let error = prepare(&mut app, "").expect_err("refused");
+        prepare(&mut app, "").expect("prepares");
 
-        assert_eq!(
-            error.to_string(),
-            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`, \
-             which no extension plugged in before it provides"
-        );
+        assert_eq!(*kept.lock().expect("lock"), [None, Some(Badge(3))]);
+    }
+
+    #[test]
+    #[should_panic(expected = "`dbmcp_app::app::tests::Refuser` is plugged in twice")]
+    fn an_extension_plugged_in_twice_panics_naming_it() {
+        let _ = app().extension(Refuser).extension(Parting).extension(Refuser);
     }
 
     #[test]
@@ -1013,56 +1017,6 @@ mod tests {
             "extension: `dbmcp_app::app::tests::Forger` provides `dbmcp_app::app::tests::Badge`, \
              which `dbmcp_app::app::tests::Issuer` already provides"
         );
-    }
-
-    #[derive(Debug)]
-    struct Stuck;
-
-    impl Extension for Stuck {
-        type Config = ();
-
-        async fn init(&mut self, _: ExtensionInit<()>, _: &mut Hub) -> Result<(), String> {
-            std::future::pending().await
-        }
-    }
-
-    #[test]
-    fn a_stuck_later_init_does_not_hide_a_missing_requirement() {
-        let mut app = app().extension(Gate::default()).extension(Stuck).extension(Issuer);
-
-        let error = prepare(&mut app, "").expect_err("refused");
-
-        assert_eq!(
-            error.to_string(),
-            "extension: `dbmcp_app::app::tests::Gate` requires `dbmcp_app::app::tests::Badge`, \
-             which no extension plugged in before it provides"
-        );
-    }
-
-    #[derive(Debug)]
-    struct Loner;
-
-    impl Extension for Loner {
-        type Config = ();
-
-        async fn init(&mut self, _: ExtensionInit<()>, hub: &mut Hub) -> Result<(), String> {
-            assert!(hub.require::<Badge>().is_err(), "nothing provides it yet");
-            Err("loner: no".to_owned())
-        }
-    }
-
-    #[test]
-    fn a_refusal_for_another_reason_runs_no_later_init() {
-        let seen = Arc::default();
-        let mut app = app()
-            .extension(Loner)
-            .extension(Witness("last", Arc::clone(&seen)))
-            .extension(Issuer);
-
-        let error = prepare(&mut app, "").expect_err("refused");
-
-        assert_eq!(error.to_string(), "extension: loner: no");
-        assert!(seen.lock().expect("lock").is_empty());
     }
 
     #[derive(Debug, Default)]

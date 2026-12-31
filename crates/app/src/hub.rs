@@ -12,8 +12,6 @@ pub struct Hub {
     provided: HashMap<TypeId, Provided>,
     /// The type name of the extension initialising now.
     extension: &'static str,
-    /// The type and reason of its last failed [`Hub::require`].
-    missed: Option<(TypeId, String)>,
 }
 
 #[derive(Debug)]
@@ -30,7 +28,7 @@ impl Hub {
     /// A value-free reason naming both extensions if the type is provided already.
     pub fn provide<T: Clone + Send + Sync + 'static>(&mut self, value: T) -> Result<(), String> {
         let id = TypeId::of::<T>();
-        if let Some(by) = self.provider(id) {
+        if let Some(Provided { by, .. }) = self.provided.get(&id) {
             return Err(format!(
                 "`{}` provides `{}`, which `{by}` already provides",
                 self.extension,
@@ -45,44 +43,32 @@ impl Hub {
         Ok(())
     }
 
+    /// Returns a clone of the `T` an earlier extension provided, if any did.
+    #[must_use]
+    pub fn get<T: Clone + Send + Sync + 'static>(&self) -> Option<T> {
+        self.provided
+            .get(&TypeId::of::<T>())?
+            .value
+            .downcast_ref::<T>()
+            .cloned()
+    }
+
     /// Returns a clone of the `T` an earlier extension provided.
     ///
     /// # Errors
     ///
-    /// A value-free reason if none did. Return it from `init`: the failed start
-    /// then names a later provider, if any.
-    pub fn require<T: Clone + Send + Sync + 'static>(&mut self) -> Result<T, String> {
-        let id = TypeId::of::<T>();
-        if let Some(value) = self
-            .provided
-            .get(&id)
-            .and_then(|provided| provided.value.downcast_ref::<T>())
-        {
-            return Ok(value.clone());
-        }
-        let reason = format!(
-            "`{}` requires `{}`, which no extension plugged in before it provides",
-            self.extension,
-            type_name::<T>()
-        );
-        self.missed = Some((id, reason.clone()));
-        Err(reason)
+    /// A value-free reason if none did; return it from `init`.
+    pub fn require<T: Clone + Send + Sync + 'static>(&self) -> Result<T, String> {
+        self.get::<T>().ok_or_else(|| {
+            format!(
+                "`{by}` requires `{}`; plug its provider in before `{by}`",
+                type_name::<T>(),
+                by = self.extension
+            )
+        })
     }
 
     pub(crate) fn enter(&mut self, extension: &'static str) {
         self.extension = extension;
-        self.missed = None;
-    }
-
-    /// The missing type behind `refusal`; `None` if the extension failed for another reason.
-    pub(crate) fn missed(&self, refusal: &str) -> Option<TypeId> {
-        self.missed
-            .as_ref()
-            .filter(|(_, reason)| refusal.contains(reason))
-            .map(|(id, _)| *id)
-    }
-
-    pub(crate) fn provider(&self, id: TypeId) -> Option<&'static str> {
-        self.provided.get(&id).map(|provided| provided.by)
     }
 }
