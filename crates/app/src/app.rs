@@ -648,7 +648,7 @@ mod tests {
         };
         assert_eq!(class, "invalid settings");
         assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(warnings[0].contains("DBMCP_TEST_UNSET_VARIABLE"), "{warnings:?}");
+        assert!(warnings[0].reason.contains("DBMCP_TEST_UNSET_VARIABLE"), "{warnings:?}");
     }
 
     #[tokio::test]
@@ -884,7 +884,7 @@ mod tests {
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.contains("DBMCP_TEST_UNSET_VARIABLE")),
+                .any(|warning| warning.reason.contains("DBMCP_TEST_UNSET_VARIABLE")),
             "{warnings:?}"
         );
     }
@@ -1141,7 +1141,10 @@ mod tests {
             error.to_string(),
             "invalid settings: greeting.text: must not be empty; farewell: must not be zero"
         );
-        assert!(error.warnings()[0].contains("DBMCP_TEST_UNSET_VARIABLE"), "{error:?}");
+        assert!(
+            error.warnings()[0].reason.contains("DBMCP_TEST_UNSET_VARIABLE"),
+            "{error:?}"
+        );
     }
 
     #[test]

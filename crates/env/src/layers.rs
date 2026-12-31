@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-use crate::file::{self, EnvFile};
+use crate::file::{self, EnvFile, LineError, Unset};
 
 /// The process env above the env files pushed so far.
 ///
@@ -41,8 +41,8 @@ impl<'a> Layers<'a> {
     ///
     /// # Errors
     ///
-    /// Returns the file's `line N: reason` messages; the layers stay unchanged.
-    pub fn push(&mut self, path: &Path, text: &str) -> Result<Vec<String>, Vec<String>> {
+    /// Returns the file's bad statements; the layers stay unchanged.
+    pub fn push(&mut self, path: &Path, text: &str) -> Result<Vec<Unset>, Vec<LineError>> {
         let process = |name: &str| self.process.get(name).cloned();
         let earlier = |name: &str| self.latest(name).map(str::to_owned);
         let parsed = file::parse(path, text, &process, &earlier)?;

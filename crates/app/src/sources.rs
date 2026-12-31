@@ -469,9 +469,10 @@ pub(crate) fn listed(sources: &[Source], broken: Vec<Broken>) -> Vec<Listed> {
     let sources = sources
         .iter()
         .map(|source| list(source.id.to_string(), Ok(source.clone())));
-    let broken = broken
-        .into_iter()
-        .map(|entry| list(entry.id, Err(entry.problems.join("; "))));
+    let broken = broken.into_iter().map(|entry| {
+        let problems: Vec<String> = entry.problems.iter().map(ToString::to_string).collect();
+        list(entry.id, Err(problems.join("; ")))
+    });
     sources.chain(broken).collect()
 }
 

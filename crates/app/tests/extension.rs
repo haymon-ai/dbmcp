@@ -412,7 +412,11 @@ impl Shelf {
             labels: BTreeMap::from([("team".to_owned(), "sales".to_owned())]),
             source: entries
                 .check(id, entry, &self.secrets)
-                .map(|(source, _): (Source, _)| source),
+                .map(|(source, _): (Source, _)| source)
+                .map_err(|problems| {
+                    let reasons = problems.iter().map(|one| one.value_free().to_string());
+                    reasons.collect::<Vec<_>>().join("\n")
+                }),
         };
         self.entries.iter().map(list).collect()
     }

@@ -39,8 +39,8 @@ pub use catalog::{Applied, Catalog, Changes, Listed, Readiness, Setup, Snapshot}
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{
-    Configuration, Document, Entries, KnownSetting, LoadError, LoadOptions, Loaded, Sections, fragment, known_settings,
-    load_with, parse_yaml,
+    Configuration, Document, Entries, KnownSetting, LoadError, LoadOptions, Loaded, Location, Problem, ProblemKind,
+    Sections, ValueFree, fragment, known_settings, load_with, parse_yaml,
 };
 pub use dbmcp_env::{Lookup, TemplateError, is_reference, substitute, variables};
 pub use dbmcp_mcp::{

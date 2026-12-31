@@ -6,10 +6,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::interpolate;
+use crate::problem::{self, Problem, ProblemKind};
 use crate::registry::Setting;
 use crate::source::Source;
+use dbmcp_env::{LineError, LineReason};
 use dbmcp_types::{Transport, database};
 
 /// Each message names the setting by its dotted YAML key path.
@@ -146,6 +149,54 @@ pub enum ConfigError {
     MissingSshKnownHosts,
 }
 
+impl ConfigError {
+    /// The setting the message names first.
+    const fn setting(&self) -> &'static str {
+        match self {
+            Self::MissingSqliteDatabase => "database.name",
+            Self::MaxQueryTimeoutWithoutTimeout | Self::MaxQueryTimeoutBelowTimeout => "database.max_query_timeout",
+            Self::HostOverridden => "database.host",
+            Self::FileNotFound(setting) | Self::EmptyList(setting) | Self::DuplicateListEntry(setting, _) => setting,
+            Self::EmptyHttpHost | Self::UnauthenticatedNonLoopbackBind(_) => "http.host",
+            Self::EmptyHttpAuthToken => "http.auth_token",
+            Self::InvalidAllowedOrigin(_) => "http.allowed_origins",
+            Self::EmptyPrivacyKey | Self::PrivacyKeyTooShort => "privacy.key",
+            Self::PrivacyRuleCatalog { .. }
+            | Self::PrivacyRuleNeedsDatabase { .. }
+            | Self::PrivacyRuleRepeat { .. }
+            | Self::PrivacyRuleShared { .. } => "privacy.rules",
+            Self::TelemetryEndpointNotHttp | Self::TelemetryEndpointUserinfo | Self::TelemetryEndpointSignalPath => {
+                "telemetry.endpoint"
+            }
+            Self::ReservedTelemetryHeader(_) | Self::InvalidTelemetryHeader => "telemetry.headers",
+            Self::ReservedTelemetryAttribute => "telemetry.resource_attributes",
+            Self::SshSqliteUnsupported | Self::MissingSshHost | Self::EmptySshHost => "ssh.host",
+            Self::MissingSshUser => "ssh.user",
+            Self::MissingSshAuth => "ssh.password",
+            Self::SharedSshLocalPort(_) => "ssh.local_port",
+            Self::SshKeyPassphraseWithoutKey => "ssh.key_passphrase",
+            Self::MissingSshKnownHosts => "ssh.known_hosts",
+        }
+    }
+
+    /// The free-form value the message quotes, and the message with `...` in its place.
+    fn value(&self) -> Option<(&str, String)> {
+        let free = "...".to_owned();
+        match self {
+            Self::DuplicateListEntry(setting, value) => Some((value, Self::DuplicateListEntry(setting, free))),
+            Self::UnauthenticatedNonLoopbackBind(value) => Some((value, Self::UnauthenticatedNonLoopbackBind(free))),
+            Self::InvalidAllowedOrigin(value) => Some((value, Self::InvalidAllowedOrigin(free))),
+            _ => None,
+        }
+        .map(|(value, error)| (value.as_str(), error.to_string()))
+    }
+
+    /// The error alone, as an entry check reports it.
+    pub(crate) fn problem(&self) -> Problem {
+        Diagnostic::shape(self, None)
+    }
+}
+
 /// One configuration problem plus the settings its producer says are involved.
 ///
 /// Renders as the error, then a hint naming every way to set the
@@ -208,15 +259,54 @@ impl From<ConfigError> for Diagnostic {
     }
 }
 
+impl Diagnostic {
+    /// The rendered problem, with the error's value in its own field.
+    pub(crate) fn problem(&self) -> Problem {
+        Self::shape(&self.error, Some(self))
+    }
+
+    /// A `diagnostic` words the whole message around the error's text.
+    fn shape(error: &ConfigError, diagnostic: Option<&Self>) -> Problem {
+        let render = |text: String| match diagnostic {
+            Some(diagnostic) => Rendered(diagnostic, &text).to_string(),
+            None => text,
+        };
+        let kind = match error {
+            ConfigError::FileNotFound(_) => ProblemKind::MissingFile,
+            _ => ProblemKind::Invalid,
+        };
+        let path = format!("{}{}", diagnostic.map_or_default(Self::prefix), error.setting());
+        match error.value() {
+            Some((value, free)) => Problem::new(kind, render(free)).quoting(value, render(error.to_string())),
+            None => Problem::new(kind, render(error.to_string())),
+        }
+        .about(path)
+    }
+
+    fn prefix(&self) -> String {
+        self.entry.as_ref().map_or_default(|id| format!("sources.{id}."))
+    }
+}
+
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let prefix = self.entry.as_ref().map_or_default(|id| format!("sources.{id}."));
-        write!(f, "{prefix}{}", self.error)?;
+        Rendered(self, &self.error.to_string()).fmt(f)
+    }
+}
+
+/// A diagnostic around the given text of its error.
+struct Rendered<'a>(&'a Diagnostic, &'a str);
+
+impl fmt::Display for Rendered<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(diagnostic, error) = *self;
+        let prefix = diagnostic.prefix();
+        write!(f, "{prefix}{error}")?;
         // `sources:` entries are YAML only.
-        let routes: Vec<(Option<&str>, String)> = self
+        let routes: Vec<(Option<&str>, String)> = diagnostic
             .missing
             .iter()
-            .map(|setting| match self.entry {
+            .map(|setting| match diagnostic.entry {
                 Some(_) => (None, format!("{prefix}{}", setting.path)),
                 None => (setting.env, setting.path.to_owned()),
             })
@@ -236,14 +326,14 @@ impl fmt::Display for Diagnostic {
                 write!(f, "; set one of {}", routes.join(", "))?;
             }
         }
-        let sourced: Vec<(&str, &Source)> = self
+        let sourced: Vec<(&str, &Source)> = diagnostic
             .involved
             .iter()
             .filter_map(|(setting, source)| source.as_ref().map(|source| (setting.path, source)))
             .collect();
         match sourced.as_slice() {
             [] => Ok(()),
-            [(_, source)] if self.involved.len() == 1 => write!(f, " (from {source})"),
+            [(_, source)] if diagnostic.involved.len() == 1 => write!(f, " (from {source})"),
             many => {
                 let list: Vec<String> = many
                     .iter()
@@ -289,7 +379,7 @@ pub(crate) fn duplicates<T: PartialEq + fmt::Display>(
 #[error("{kind}")]
 pub struct LoadError {
     /// Warnings collected before the failing stage.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Problem>,
     /// The transport a valid `transport` value selects, as far as loading got.
     ///
     /// The process env always counts and the env files once read; a config
@@ -317,25 +407,43 @@ impl LoadError {
         }
     }
 
-    /// Returns each problem as one line, as the message's bullets.
+    /// Returns each problem; each displays as one line, as the message's bullets.
     ///
     /// An env file's bullets gain its path, which the message shows only in
     /// its header.
     #[must_use]
-    pub fn problems(&self) -> Vec<String> {
+    pub fn problems(&self) -> Vec<Problem> {
         match &self.kind {
-            LoadErrorKind::List { origin, problem } => vec![format!("{origin}: {problem}")],
+            LoadErrorKind::List { origin, problem } => {
+                vec![Problem::new(ProblemKind::Invalid, format!("{origin}: {problem}"))]
+            }
             LoadErrorKind::Read {
                 path, origin, source, ..
-            } => vec![format!("{} (from {origin}): {source}", path.display())],
-            LoadErrorKind::EnvFile { path, errors } => errors
+            } => {
+                let kind = match source.kind() {
+                    std::io::ErrorKind::NotFound => ProblemKind::MissingFile,
+                    _ => ProblemKind::Unreadable,
+                };
+                let reason = format!("{} (from {origin}): {source}", path.display());
+                vec![Problem::new(kind, reason)]
+            }
+            LoadErrorKind::EnvFile { path, errors } => {
+                errors.iter().map(|error| env_file_problem(path, error)).collect()
+            }
+            LoadErrorKind::Parse { errors, .. } => errors
                 .iter()
-                .map(|error| format!("{}: {error}", path.display()))
+                .map(|error| Problem::new(ProblemKind::Syntax, error.as_str()))
                 .collect(),
-            LoadErrorKind::Parse { errors, .. } | LoadErrorKind::Interpolate { errors, .. } => errors.clone(),
-            LoadErrorKind::Settings(errors) => errors.iter().map(ToString::to_string).collect(),
-            LoadErrorKind::Invalid(diagnostics) => diagnostics.iter().map(ToString::to_string).collect(),
+            LoadErrorKind::Interpolate { errors, .. } => errors.clone(),
+            LoadErrorKind::Settings(errors) => errors.iter().map(InputError::problem).collect(),
+            LoadErrorKind::Invalid(diagnostics) => diagnostics.iter().map(Diagnostic::problem).collect(),
         }
+    }
+
+    /// Returns the path of each setting whose `${}` variable is not set, each once.
+    #[must_use]
+    pub fn unset(&self) -> Vec<String> {
+        problem::unset(self.warnings.iter().chain(&self.problems()))
     }
 }
 
@@ -353,19 +461,30 @@ pub(crate) enum LoadErrorKind {
     },
 
     #[error("failed to load env file {}:{}", path.display(), Bullets(errors))]
-    EnvFile { path: PathBuf, errors: Vec<String> },
+    EnvFile { path: PathBuf, errors: Vec<LineError> },
 
     #[error("failed to parse config file {}:{}", path.display(), Bullets(errors))]
     Parse { path: PathBuf, errors: Vec<String> },
 
     #[error("failed to interpolate config file {}:{}", path.display(), Bullets(errors))]
-    Interpolate { path: PathBuf, errors: Vec<String> },
+    Interpolate { path: PathBuf, errors: Vec<Problem> },
 
     #[error("invalid settings:{}", Bullets(.0))]
     Settings(Vec<InputError>),
 
     #[error("configuration validation failed:{}", Bullets(.0))]
     Invalid(Vec<Diagnostic>),
+}
+
+fn env_file_problem(path: &Path, error: &LineError) -> Problem {
+    let file = path.display();
+    match &error.reason {
+        LineReason::Syntax(_) => Problem::new(ProblemKind::Syntax, format!("{file}: {error}")),
+        LineReason::Template { key, error: template } => {
+            let lead = format!("{file}: line {}: {key}", error.line);
+            interpolate::failed(template, &lead).about_env(key)
+        }
+    }
 }
 
 struct Bullets<'a, T>(&'a [T]);
@@ -391,6 +510,12 @@ pub(crate) struct InputError {
     pub(crate) path: String,
     /// Value-free reason, e.g. `must be at least 1`.
     pub(crate) reason: String,
+}
+
+impl InputError {
+    pub(crate) fn problem(&self) -> Problem {
+        Problem::setting(ProblemKind::Invalid, &self.path, &self.reason).located(Some(self.from.clone()))
+    }
 }
 
 #[cfg(test)]
@@ -469,6 +594,72 @@ mod tests {
             .push((registry::HTTP_HOST, Some(env_source("FIRST"))));
         diagnostic.attach_sources(&HashMap::from([("http.host", env_source("SECOND"))]));
         assert!(diagnostic.to_string().ends_with("(from FIRST)"));
+    }
+
+    #[test]
+    fn a_diagnostic_problem_displays_as_the_diagnostic_and_holds_the_value_apart() {
+        let mut diagnostic = Diagnostic::new(ConfigError::UnauthenticatedNonLoopbackBind("s3cret".into()))
+            .involving(&[registry::HTTP_HOST])
+            .missing(&[registry::HTTP_AUTH_TOKEN]);
+        diagnostic.attach_sources(&HashMap::from([("http.host", env_source("DBMCP_HTTP_HOST"))]));
+
+        let problem = diagnostic.problem();
+
+        assert_eq!(problem.to_string(), diagnostic.to_string());
+        assert_eq!(problem.value.as_deref(), Some("s3cret"));
+        assert_eq!(problem.path.as_deref(), Some("http.host"));
+        assert_eq!(problem.kind, ProblemKind::Invalid);
+        assert_eq!(
+            problem.value_free().to_string(),
+            "http.host: refusing to bind non-loopback host '...' without authentication; \
+             set DBMCP_HTTP_AUTH_TOKEN or http.auth_token in the config file (from DBMCP_HTTP_HOST)"
+        );
+    }
+
+    #[test]
+    fn every_quoted_value_is_in_its_own_field() {
+        for error in [
+            ConfigError::DuplicateListEntry("http.allowed_hosts", "s3cret".into()),
+            ConfigError::UnauthenticatedNonLoopbackBind("s3cret".into()),
+            ConfigError::InvalidAllowedOrigin("s3cret".into()),
+        ] {
+            let problem = error.problem();
+            assert_eq!(problem.to_string(), error.to_string());
+            assert_eq!(problem.value.as_deref(), Some("s3cret"), "{error}");
+            let free = problem.value_free().to_string();
+            assert!(free.contains("'...'") && !free.contains("s3cret"), "{free}");
+        }
+    }
+
+    #[test]
+    fn a_problem_names_the_entry_and_the_setting_its_message_starts_with() {
+        let diagnostic = Diagnostic::new(ConfigError::FileNotFound("ssh.key")).entry("crm");
+        let problem = diagnostic.problem();
+        assert_eq!(problem.path.as_deref(), Some("sources.crm.ssh.key"));
+        assert_eq!(problem.kind, ProblemKind::MissingFile);
+        assert_eq!(problem.to_string(), "sources.crm.ssh.key: file not found");
+
+        for error in [
+            ConfigError::MissingSqliteDatabase,
+            ConfigError::MaxQueryTimeoutBelowTimeout,
+            ConfigError::HostOverridden,
+            ConfigError::EmptyList("privacy.categories"),
+            ConfigError::EmptyHttpAuthToken,
+            ConfigError::InvalidAllowedOrigin("x".into()),
+            ConfigError::PrivacyKeyTooShort,
+            ConfigError::TelemetryEndpointUserinfo,
+            ConfigError::InvalidTelemetryHeader,
+            ConfigError::ReservedTelemetryAttribute,
+            ConfigError::MissingSshHost,
+            ConfigError::MissingSshUser,
+            ConfigError::MissingSshAuth,
+            ConfigError::SharedSshLocalPort("crm".into()),
+            ConfigError::SshKeyPassphraseWithoutKey,
+            ConfigError::MissingSshKnownHosts,
+        ] {
+            let path = error.problem().path.expect("a setting");
+            assert!(error.to_string().starts_with(&path), "{error}: {path}");
+        }
     }
 
     #[test]

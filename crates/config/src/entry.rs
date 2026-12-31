@@ -15,6 +15,7 @@ use crate::interpolate::interpolate;
 use crate::loader::Resolver;
 use crate::node::{Node, SpannedNode, leaf, unlocated};
 use crate::options::LoadOptions;
+use crate::problem::{Problem, ProblemKind};
 use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL};
 use crate::settings::{self, Settings};
 use crate::validate;
@@ -83,24 +84,25 @@ impl Entries {
     ///
     /// # Errors
     ///
-    /// Returns one value-free `setting: reason` line per problem. Unlike in a
+    /// Returns each problem; its path is the one inside the entry. Unlike in a
     /// file, a secret that is one reference to an unset variable is a problem.
     pub fn check(
         &self,
         id: &str,
         entry: &Value,
         secrets: &BTreeMap<String, SecretString>,
-    ) -> Result<(Source, Vec<String>), String> {
-        let unknown: Vec<String> = secrets
+    ) -> Result<(Source, Vec<Problem>), Vec<Problem>> {
+        let unknown: Vec<Problem> = secrets
             .keys()
             .filter(|path| !Self::SECRETS.contains(&path.as_str()))
             .map(|path| {
                 let expected = Self::SECRETS.join(", ");
-                format!("{path}: not a secret of a source; expected one of {expected}")
+                let text = format!("not a secret of a source; expected one of {expected}");
+                Problem::setting(ProblemKind::Invalid, path, text)
             })
             .collect();
         if !unknown.is_empty() {
-            return Err(unknown.join("\n"));
+            return Err(unknown);
         }
 
         let mut entry = tree(entry);
@@ -110,18 +112,17 @@ impl Entries {
         }
         let lookup = |name: &str| self.variables.get(name).cloned();
         let mut errors = unset_secrets(&entry, &lookup);
-        let outcome = interpolate(&mut entry, &lookup);
-        errors.extend(outcome.messages());
+        let outcome = interpolate(&mut entry, None, &lookup);
+        errors.extend(outcome.errors);
         if !errors.is_empty() {
-            return Err(errors.join("\n"));
+            return Err(errors);
         }
         for (path, secret) in secrets {
             set(&mut entry, path, Node::Str(secret.expose_secret().to_owned()));
         }
 
         let home = self.home.as_deref();
-        let (id, settings) = settings::entry(id, entry, &self.stored_dir, home, self.model.clone())
-            .map_err(|reasons| reasons.join("\n"))?;
+        let (id, settings) = settings::entry(id, entry, &self.stored_dir, home, self.model.clone())?;
         let resolver = Resolver {
             settings: &settings,
             home,
@@ -134,13 +135,12 @@ impl Entries {
         if problems.is_empty() {
             return Ok((source, outcome.warnings));
         }
-        let problems: Vec<String> = problems.iter().map(|problem| problem.error.to_string()).collect();
-        Err(problems.join("\n"))
+        Err(problems.iter().map(|problem| problem.error.problem()).collect())
     }
 }
 
 /// Names each secret that is one reference to an unset variable.
-fn unset_secrets(entry: &SpannedNode, lookup: Lookup<'_>) -> Vec<String> {
+fn unset_secrets(entry: &SpannedNode, lookup: Lookup<'_>) -> Vec<Problem> {
     Entries::SECRETS
         .iter()
         .filter_map(|path| {
@@ -153,8 +153,10 @@ fn unset_secrets(entry: &SpannedNode, lookup: Lookup<'_>) -> Vec<String> {
             let [name] = unset.as_slice() else {
                 return None;
             };
-            (*text == format!("${name}") || *text == format!("${{{name}}}"))
-                .then(|| format!("{path}: the \"{name}\" variable is not set"))
+            (*text == format!("${name}") || *text == format!("${{{name}}}")).then(|| {
+                let text = format!("the \"{name}\" variable is not set");
+                Problem::setting(ProblemKind::UnsetVariable, path, text)
+            })
         })
         .collect()
 }
@@ -208,7 +210,7 @@ mod tests {
     use crate::error::{LoadError, LoadErrorKind};
     use crate::known::{KnownSetting, known_settings};
     use crate::loader::Loaded;
-    use crate::loader::tests::Fixture;
+    use crate::loader::tests::{Fixture, kinds, texts};
 
     impl Fixture {
         #[track_caller]
@@ -227,7 +229,10 @@ mod tests {
                 .iter()
                 .map(|(path, secret)| ((*path).to_owned(), SecretString::from(*secret)))
                 .collect();
-            self.entries().check("sales", entry, &secrets)
+            let checked = self.entries().check("sales", entry, &secrets);
+            checked
+                .map(|(source, warnings)| (source, texts(&warnings)))
+                .map_err(|problems| texts(&problems).join("\n"))
         }
 
         /// JSON is YAML.
@@ -250,7 +255,7 @@ mod tests {
                 .collect(),
             LoadErrorKind::Interpolate { errors, .. } => errors
                 .iter()
-                .map(|error| bare(&error[error.find("sources.").expect("names the entry")..]))
+                .map(|error| bare(&error.clone().located(None).to_string()))
                 .collect(),
             LoadErrorKind::Invalid(errors) => errors.iter().map(|error| error.error.to_string()).collect(),
             other => panic!("unexpected failure: {other}"),
@@ -280,19 +285,15 @@ mod tests {
         let checked = fixture.entries().check(id, entry, &BTreeMap::new());
         match (fixture.file(id, entry), checked) {
             (Ok(loaded), Ok((source, warnings))) => {
+                assert_eq!(kinds(&loaded.warnings), kinds(&warnings), "{entry}");
+                let warnings = texts(&warnings);
                 assert_eq!(
                     expected,
                     Ok(warnings.iter().map(String::as_str).collect::<Vec<_>>().as_slice())
                 );
-                let from_file: Vec<&str> = loaded
-                    .warnings
-                    .iter()
-                    .map(|warning| {
-                        warning
-                            .split_once(&format!("sources.{id}."))
-                            .expect("names the entry")
-                            .1
-                    })
+                let prefix = format!("sources.{id}.");
+                let from_file: Vec<&str> = (loaded.warnings.iter())
+                    .map(|warning| warning.reason.strip_prefix(&prefix).expect("names the entry"))
                     .collect();
                 assert_eq!(from_file, warnings, "{entry}");
                 let [served] = loaded.config.sources.as_slice() else {
@@ -300,7 +301,9 @@ mod tests {
                 };
                 assert_eq!(facts(served), facts(&source), "{entry}");
             }
-            (Err(error), Err(message)) => {
+            (Err(error), Err(found)) => {
+                assert_eq!(kinds(&error.problems()), kinds(&found), "{entry}");
+                let message = texts(&found).join("\n");
                 assert_eq!(expected, Err(message.as_str()), "{entry}");
                 assert_eq!(problems(&error, id), message, "{entry}");
             }
@@ -511,6 +514,57 @@ mod tests {
             .file("sales", &json!({"database": {"password": "${NOPE}"}}))
             .expect("a file leaves it blank");
         assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    }
+
+    #[test]
+    fn each_problem_names_its_kind_and_the_setting_inside_the_entry() {
+        let fixture = Fixture::new();
+        let entries = fixture.entries();
+        let facts = |entry: Value| -> Vec<(ProblemKind, Option<String>, String)> {
+            let problems = entries.check("sales", &entry, &BTreeMap::new()).expect_err("invalid");
+            let facts = problems.iter().map(|problem| {
+                assert_eq!((problem.location.as_ref(), problem.value.as_ref()), (None, None));
+                (problem.kind, problem.path.clone(), problem.to_string())
+            });
+            facts.collect()
+        };
+        let path = |path: &str| Some(path.to_owned());
+
+        assert_eq!(
+            facts(json!({"database": {"password": "${NOPE}", "host": "${", "user": "${NOPE:?}"}})),
+            [
+                (
+                    ProblemKind::UnsetVariable,
+                    path("database.password"),
+                    "database.password: the \"NOPE\" variable is not set".to_owned()
+                ),
+                (
+                    ProblemKind::Malformed,
+                    path("database.host"),
+                    "database.host: invalid interpolation format; escape a literal $ as $$".to_owned()
+                ),
+                (
+                    ProblemKind::UnsetVariable,
+                    path("database.user"),
+                    "database.user: required variable NOPE is missing a value".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            facts(json!({"database": {"ssl": true, "ssl_ca": "nope.pem"}})),
+            [(
+                ProblemKind::MissingFile,
+                path("database.ssl_ca"),
+                "database.ssl_ca: file not found".to_owned()
+            )]
+        );
+        let cast = &facts(json!({"database": {"port": "x"}}))[0];
+        assert_eq!(
+            (cast.0, cast.1.as_deref()),
+            (ProblemKind::Invalid, Some("database.port"))
+        );
+        let whole = &facts(json!([]))[0];
+        assert_eq!((whole.0, whole.1.as_deref()), (ProblemKind::Invalid, None));
     }
 
     #[test]

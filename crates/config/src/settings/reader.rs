@@ -26,6 +26,7 @@ use crate::error::{InputError, LoadErrorKind};
 use crate::loader::choose;
 use crate::node::{Node, SpannedNode};
 use crate::options::LoadOptions;
+use crate::problem::{Problem, ProblemKind};
 use crate::registry::{CONFIG_FILE_VAR, ENV_FILE_VAR, Kind, PRIVACY_MODEL, Raw, SETTINGS, Setting, TRANSPORT, Value};
 use crate::schema::Compiled;
 use crate::source::Source;
@@ -49,7 +50,7 @@ pub(crate) struct Settings {
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(SourceId, Settings)>,
     /// Why each entry left out of `entries` is invalid, by id; empty unless isolating.
-    broken: IndexMap<String, Vec<String>>,
+    broken: IndexMap<String, Vec<Problem>>,
 }
 
 impl Settings {
@@ -69,7 +70,7 @@ impl Settings {
         &self.entries
     }
 
-    pub(crate) fn broken(&self) -> &IndexMap<String, Vec<String>> {
+    pub(crate) fn broken(&self) -> &IndexMap<String, Vec<Problem>> {
         &self.broken
     }
 
@@ -115,7 +116,7 @@ impl Settings {
         }
     }
 
-    fn ignored(&self) -> Option<String> {
+    fn ignored(&self) -> Option<Problem> {
         let names: Vec<String> = SETTINGS
             .iter()
             .filter(|setting| setting.per_source())
@@ -123,10 +124,11 @@ impl Settings {
             .map(ToString::to_string)
             .collect();
         (!names.is_empty()).then(|| {
-            format!(
+            let reason = format!(
                 "{} set but ignored: this build keeps its sources outside the config",
                 names.join(", ")
-            )
+            );
+            Problem::new(ProblemKind::Ignored, reason)
         })
     }
 
@@ -170,7 +172,7 @@ pub(crate) struct Read {
 pub(crate) fn read(
     options: &LoadOptions,
     schema: &Compiled,
-    warnings: &mut Vec<String>,
+    warnings: &mut Vec<Problem>,
     transport: &mut Option<Transport>,
 ) -> Result<Read, LoadErrorKind> {
     let working_dir = options.working_dir.as_path();
@@ -257,23 +259,23 @@ fn misplaced(files: &ConfigFiles) -> Vec<InputError> {
 
 /// Checks one `sources:` entry, which inherits only `model`.
 ///
-/// Errors are `path: reason`, the path inside the entry.
+/// Each error's path is the one inside the entry.
 pub(crate) fn entry(
     id: &str,
     entry: SpannedNode,
     dir: &Path,
     home: Option<&Path>,
     model: Option<Value>,
-) -> Result<(SourceId, Settings), Vec<String>> {
+) -> Result<(SourceId, Settings), Vec<Problem>> {
     let files = ConfigFiles::entry(id, entry, dir.join("entry"));
     let mut settings = check(&files, &Layers::new(&HashMap::new()), home, false).map_err(|(errors, _)| {
         let prefix = format!("sources.{id}.");
         errors
             .into_iter()
             .map(|InputError { path, reason, .. }| match path.strip_prefix(&prefix) {
-                Some(path) => format!("{path}: {reason}"),
+                Some(path) => Problem::setting(ProblemKind::Invalid, path, reason),
                 // The id or the entry as a whole.
-                None => reason,
+                None => Problem::new(ProblemKind::Invalid, reason),
             })
             .collect::<Vec<_>>()
     })?;
@@ -333,7 +335,7 @@ fn check(
             // An entry left uninterpolated has errors that its author did not make.
             if !files.broken().contains_key(id) {
                 let reasons = settings.broken.entry(id.to_owned()).or_default();
-                reasons.push(error.to_string());
+                reasons.push(error.problem());
             }
         }
         let Settings { entries, broken, .. } = &mut settings;

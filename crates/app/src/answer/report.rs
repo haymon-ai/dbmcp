@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use dbmcp_config::Problem;
 use dbmcp_policy::RedactorInitError;
 use dbmcp_ssh::SshError;
 use dbmcp_types::Config;
@@ -37,8 +38,8 @@ impl Report {
         match kind {
             ErrorKind::Config(error) => Some(Self {
                 class: error.class(),
-                problems: error.problems(),
-                warnings: error.warnings.clone(),
+                problems: texts(&error.problems()),
+                warnings: texts(&error.warnings),
             }),
             ErrorKind::Refused {
                 class,
@@ -47,7 +48,7 @@ impl Report {
             } => Some(Self {
                 class: (*class).to_owned(),
                 problems: problems.clone(),
-                warnings: warnings.clone(),
+                warnings: texts(warnings),
             }),
             ErrorKind::Storage(reason) => Some(Self::stated("storage", reason.clone())),
             ErrorKind::Catalog(_) => Some(Self::stated("catalog", format!("it cannot be read; {SEE_LOG}"))),
@@ -119,6 +120,10 @@ impl Report {
         message.push_str(HINT);
         message
     }
+}
+
+fn texts(problems: &[Problem]) -> Vec<String> {
+    problems.iter().map(ToString::to_string).collect()
 }
 
 fn first_line(class: &str, problems: &[String]) -> String {
@@ -374,10 +379,15 @@ mod tests {
 
     #[test]
     fn an_extension_refusal_keeps_its_class_and_the_warnings() {
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.documents = vec![dbmcp_config::Document::new(
+            "f.yaml",
+            "database:\n  user: ${AUDIENCE}\n",
+        )];
         let kind = ErrorKind::Refused {
             class: "extension",
             problems: vec!["auth: needs the http transport".into()],
-            warnings: vec!["f.yaml:2:13: auth.audience: the \"AUDIENCE\" variable is not set".into()],
+            warnings: dbmcp_config::load(&options).expect("valid").warnings,
         };
         let message = Report::new(&kind, None).expect("a start failure").render(None);
         assert!(
@@ -385,7 +395,7 @@ mod tests {
             "{message}"
         );
         assert!(
-            message.contains("\nwarnings:\n  - f.yaml:2:13: auth.audience"),
+            message.contains("\nwarnings:\n  - f.yaml:2:9: database.user: the \"AUDIENCE\" variable is not set"),
             "{message}"
         );
     }

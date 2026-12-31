@@ -3,63 +3,56 @@
 //! Keys are never touched, and errors are sorted by key path. Casting to each
 //! setting's type happens afterwards, in `settings::check`.
 
-use dbmcp_env::Lookup;
+use std::path::Path;
+
+use dbmcp_env::{Lookup, TemplateError};
 use serde_saphyr::Location;
 
 use crate::node::{Node, SpannedNode};
+use crate::problem::{Problem, ProblemKind};
+use crate::source::Source;
 
-/// Messages from one interpolation pass, each `line:column: path: text`.
-///
-/// The location is left out when no file holds the value.
+/// The problems of one interpolation pass, each about the setting at its key path.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     /// Unset variables read without a default.
-    pub(crate) warnings: Vec<String>,
-    /// Malformed templates and failed `?` / `:?` references, each after its key path.
-    pub(crate) errors: Vec<(String, String)>,
+    pub(crate) warnings: Vec<Problem>,
+    /// Malformed templates and failed `?` / `:?` references.
+    pub(crate) errors: Vec<Problem>,
 }
 
-impl Outcome {
-    pub(crate) fn messages(&self) -> Vec<String> {
-        self.errors.iter().map(|(_, message)| message.clone()).collect()
-    }
+/// `file` is where `root` was read from; a value without a line gets no location.
+pub(crate) fn interpolate(root: &mut SpannedNode, file: Option<&Path>, lookup: Lookup<'_>) -> Outcome {
+    let mut outcome = Outcome::default();
+    walk(root, "", file, lookup, &mut outcome);
+    outcome.errors.sort_by(|a, b| a.path.cmp(&b.path));
+    outcome
 }
 
-pub(crate) fn interpolate(root: &mut SpannedNode, lookup: Lookup<'_>) -> Outcome {
-    let mut errors = Vec::new();
-    let mut warnings = Vec::new();
-    walk(root, "", lookup, &mut errors, &mut warnings);
-    errors.sort_by(|a: &(String, String), b| a.0.cmp(&b.0));
-    Outcome { warnings, errors }
-}
-
-fn walk(
-    node: &mut SpannedNode,
-    path: &str,
-    lookup: Lookup<'_>,
-    errors: &mut Vec<(String, String)>,
-    warnings: &mut Vec<String>,
-) {
-    let at = match node.referenced {
-        Location::UNKNOWN => String::new(),
-        location => format!("{}:{}: ", location.line(), location.column()),
+fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<'_>, outcome: &mut Outcome) {
+    let at = || match (file, node.referenced) {
+        (None, _) | (_, Location::UNKNOWN) => None,
+        (Some(file), location) => Some(Source::File {
+            path: file.to_path_buf(),
+            line: location.line(),
+            column: location.column(),
+        }),
     };
     match &mut node.value {
         Node::Str(text) => {
             let mut unset = Vec::new();
             match dbmcp_env::substitute(text, lookup, &mut unset) {
                 Ok(value) => *text = value,
-                Err(error) => errors.push((path.to_owned(), format!("{at}{path}: {error}"))),
+                Err(error) => outcome.errors.push(failed(&error, path).about(path).located(at())),
             }
-            warnings.extend(
-                unset.into_iter().map(|name| {
-                    format!("{at}{path}: the \"{name}\" variable is not set; defaulting to a blank string")
-                }),
-            );
+            let unset = unset
+                .iter()
+                .map(|name| Problem::blank(path, name).about(path).located(at()));
+            outcome.warnings.extend(unset);
         }
         Node::Seq(items) => {
             for (i, item) in items.iter_mut().enumerate() {
-                walk(item, &format!("{path}[{i}]"), lookup, errors, warnings);
+                walk(item, &format!("{path}[{i}]"), file, lookup, outcome);
             }
         }
         Node::Map(entries) => {
@@ -69,10 +62,31 @@ fn walk(
                 } else {
                     format!("{path}.{key}")
                 };
-                walk(value, &child, lookup, errors, warnings);
+                walk(value, &child, file, lookup, outcome);
             }
         }
         Node::Null | Node::Bool(_) | Node::Int(_) | Node::UInt(_) | Node::Float(_) | Node::Unsupported(_) => {}
+    }
+}
+
+/// The problem of a failed template, worded `lead: error`.
+///
+/// The text of a `${VAR:?text}` is the value: it can hold a part of the template's literal text.
+pub(crate) fn failed(error: &TemplateError, lead: &str) -> Problem {
+    match error {
+        TemplateError::Invalid => Problem::new(ProblemKind::Malformed, format!("{lead}: {error}")),
+        TemplateError::MissingRequired { name, reason } => {
+            let free = TemplateError::MissingRequired {
+                name: name.clone(),
+                reason: String::new(),
+            };
+            let problem = Problem::new(ProblemKind::UnsetVariable, format!("{lead}: {free}"));
+            if reason.is_empty() {
+                problem
+            } else {
+                problem.quoting(reason, format!("{lead}: {error}"))
+            }
+        }
     }
 }
 
@@ -101,7 +115,7 @@ mod tests {
         let mut root =
             node::parse("database:\n  host: ${HOST}\n  port: ${PORT}\nhttp:\n  allowed_hosts: [\"$HOST\", x]\n")
                 .expect("valid yaml");
-        let outcome = interpolate(&mut root, &env);
+        let outcome = interpolate(&mut root, None, &env);
         assert!(outcome.errors.is_empty() && outcome.warnings.is_empty(), "{outcome:?}");
         assert_eq!(get(&root, &["database", "host"]), &Node::Str("db.internal".into()));
         assert_eq!(get(&root, &["database", "port"]), &Node::Str("5432".into()));
@@ -114,7 +128,7 @@ mod tests {
     #[test]
     fn keys_are_never_substituted() {
         let mut root = node::parse("${HOST}: 1\n").expect("valid yaml");
-        interpolate(&mut root, &env);
+        interpolate(&mut root, None, &env);
         assert_eq!(get(&root, &["${HOST}"]), &Node::Int(1));
     }
 
@@ -122,25 +136,64 @@ mod tests {
     fn errors_are_collected_sorted_by_path_without_values() {
         let mut root =
             node::parse("ssh:\n  host: ${A:?need A}\ndatabase:\n  password: \"s3cret${\"\n").expect("valid yaml");
-        let outcome = interpolate(&mut root, &env);
+        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), &env);
+        let messages: Vec<String> = outcome.errors.iter().map(ToString::to_string).collect();
         assert_eq!(
-            outcome.messages(),
+            messages,
             [
-                "4:13: database.password: invalid interpolation format; escape a literal $ as $$",
-                "2:9: ssh.host: required variable A is missing a value: need A",
+                "f.yaml:4:13: database.password: invalid interpolation format; escape a literal $ as $$",
+                "f.yaml:2:9: ssh.host: required variable A is missing a value: need A",
             ]
         );
-        assert!(!outcome.messages().concat().contains("s3cret"));
+        assert!(!messages.concat().contains("s3cret"));
+        let facts: Vec<_> = (outcome.errors.iter())
+            .map(|problem| (problem.kind, problem.path.as_deref(), problem.value.as_deref()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::Malformed, Some("database.password"), None),
+                (ProblemKind::UnsetVariable, Some("ssh.host"), Some("need A")),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_required_reference_stays_out_of_the_value_free_form() {
+        let mut root = node::parse("database:\n  password: \"abc${X?MARKER}\"\n").expect("valid yaml");
+        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), &env);
+        let [problem] = outcome.errors.as_slice() else {
+            panic!("one error: {outcome:?}");
+        };
+        assert_eq!(problem.value.as_deref(), Some("MARKER"));
+        assert_eq!(
+            problem.to_string(),
+            "f.yaml:2:13: database.password: required variable X is missing a value: MARKER"
+        );
+        assert_eq!(
+            problem.value_free().to_string(),
+            "f.yaml:2:13: database.password: required variable X is missing a value"
+        );
+        assert_eq!(
+            problem.reason,
+            "database.password: required variable X is missing a value"
+        );
     }
 
     #[test]
     fn unset_variables_warn_and_become_empty() {
         let mut root = node::parse("database:\n  user: ${NOPE}\n").expect("valid yaml");
-        let outcome = interpolate(&mut root, &env);
+        let outcome = interpolate(&mut root, None, &env);
         assert_eq!(get(&root, &["database", "user"]), &Node::Str(String::new()));
+        let [warning] = outcome.warnings.as_slice() else {
+            panic!("one warning: {outcome:?}");
+        };
         assert_eq!(
-            outcome.warnings,
-            ["2:9: database.user: the \"NOPE\" variable is not set; defaulting to a blank string"]
+            warning.to_string(),
+            "database.user: the \"NOPE\" variable is not set; defaulting to a blank string"
         );
+        assert_eq!(warning.kind, ProblemKind::UnsetVariable);
+        assert_eq!(warning.path.as_deref(), Some("database.user"));
+        assert_eq!(warning.location, None);
     }
 }

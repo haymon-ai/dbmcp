@@ -21,6 +21,7 @@ use crate::choices;
 use crate::entry::Entries;
 use crate::error::{ConfigError, Diagnostic, LoadError, LoadErrorKind, duplicates};
 use crate::options::LoadOptions;
+use crate::problem::{self, Problem, ProblemKind};
 use crate::registry::{self, Kind, SETTINGS, Setting, Value};
 use crate::rules::{self, Rule};
 use crate::schema::{self, Compiled};
@@ -37,7 +38,7 @@ pub struct Loaded {
     /// The resolved `log_level` setting.
     pub log_level: LogLevel,
     /// Load-time warnings, to emit once logging is set up.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Problem>,
     /// The env files, then the config files, in the order read.
     pub files: Vec<PathBuf>,
     /// Why this config must not be served unless the caller authenticates every request.
@@ -50,12 +51,23 @@ pub struct Loaded {
     pub broken: Vec<Broken>,
 }
 
+impl Loaded {
+    /// Returns the path of each setting whose `${}` variable is not set, each once.
+    ///
+    /// Counts the problems of the [`broken`](Self::broken) entries too.
+    #[must_use]
+    pub fn unset(&self) -> Vec<String> {
+        let broken = self.broken.iter().flat_map(|entry| &entry.problems);
+        problem::unset(self.warnings.iter().chain(broken))
+    }
+}
+
 /// An invalid `sources:` entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Broken {
     pub id: String,
-    /// Each problem as [`LoadError::problems`] would show it.
-    pub problems: Vec<String>,
+    /// Each problem as [`LoadError::problems`] would return it.
+    pub problems: Vec<Problem>,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -312,7 +324,7 @@ impl Resolver<'_> {
             // Checked again below: a source left out holds no port.
             if !matches!(problem.error, ConfigError::SharedSshLocalPort(_)) {
                 let id = problem.entry.clone().expect("only an entry's problem is isolated");
-                broken.entry(id).or_default().push(problem.to_string());
+                broken.entry(id).or_default().push(problem.problem());
             }
         }
         for source in std::mem::take(&mut config.sources) {
@@ -327,7 +339,7 @@ impl Resolver<'_> {
             if let Some((_, settings)) = self.settings.entries().iter().find(|(id, _)| *id == source.id) {
                 shared.attach_sources(settings.sources());
             }
-            broken.insert(source.id.to_string(), vec![shared.to_string()]);
+            broken.insert(source.id.to_string(), vec![shared.problem()]);
         }
         let broken = broken.into_iter();
         broken.map(|(id, problems)| Broken { id, problems }).collect()
@@ -524,7 +536,7 @@ impl Resolver<'_> {
         }
     }
 
-    fn telemetry_warning(&self) -> Option<String> {
+    fn telemetry_warning(&self) -> Option<Problem> {
         if self.is_set(registry::TELEMETRY_MODE) {
             return None;
         }
@@ -534,10 +546,11 @@ impl Resolver<'_> {
             .map(|setting| setting.path)
             .collect();
         (!set.is_empty()).then(|| {
-            format!(
+            let reason = format!(
                 "{} set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send",
                 set.join(", ")
-            )
+            );
+            Problem::new(ProblemKind::Ignored, reason)
         })
     }
 
@@ -653,6 +666,14 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::options::Document;
+
+    pub(crate) fn texts(problems: &[Problem]) -> Vec<String> {
+        problems.iter().map(ToString::to_string).collect()
+    }
+
+    pub(crate) fn kinds(problems: &[Problem]) -> Vec<ProblemKind> {
+        problems.iter().map(|problem| problem.kind).collect()
+    }
 
     fn diagnostics(error: &LoadError) -> &[Diagnostic] {
         match &error.kind {
@@ -1074,7 +1095,9 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|source| source.id.to_string())
                 .collect(),
-            broken.map(|entry| (entry.id, entry.problems.join("\n"))).collect(),
+            broken
+                .map(|entry| (entry.id, texts(&entry.problems).join("\n")))
+                .collect(),
         )
     }
 
@@ -1289,7 +1312,7 @@ pub(crate) mod tests {
             }
             let problems = error.problems();
             assert!(!problems.is_empty(), "{message}");
-            for problem in problems {
+            for problem in texts(&problems) {
                 assert!(message.contains(&problem), "{problem:?} not in {message}");
             }
         }
@@ -1304,7 +1327,7 @@ pub(crate) mod tests {
         let message = error.to_string();
         let problems = error.problems();
         assert!(!problems.is_empty(), "{message}");
-        for problem in problems {
+        for problem in texts(&problems) {
             let bullet = problem
                 .strip_prefix(&format!("{path}: "))
                 .unwrap_or_else(|| panic!("{problem:?} does not name {path}"));
@@ -1522,9 +1545,10 @@ pub(crate) mod tests {
             Some(&*fixture.dir.path().join("ner/model.onnx"))
         );
         assert_eq!(
-            loaded.warnings,
+            texts(&loaded.warnings),
             ["DBMCP_DB_HOST, DBMCP_PRIVACY_KEY set but ignored: this build keeps its sources outside the config"]
         );
+        assert_eq!(loaded.warnings[0].kind, ProblemKind::Ignored);
     }
 
     #[test]
@@ -1537,7 +1561,7 @@ pub(crate) mod tests {
         let reason = "this build keeps its sources outside the config; move it there";
 
         assert_eq!(
-            fixture.load().expect_err("refused").problems(),
+            texts(&fixture.load().expect_err("refused").problems()),
             [
                 format!("{}:2:9: database.user: {reason}", file("a.yaml")),
                 format!("{}:4:3: sources.sales: {reason}", file("a.yaml")),
@@ -1962,11 +1986,154 @@ pub(crate) mod tests {
         let loaded = Fixture::new()
             .config("dbmcp.yaml", "database:\n  charset: x${NOPE}\n")
             .ok();
-        assert_eq!(loaded.warnings.len(), 1);
-        assert!(
-            loaded.warnings[0]
-                .ends_with(":2:12: database.charset: the \"NOPE\" variable is not set; defaulting to a blank string")
+        let [warning] = loaded.warnings.as_slice() else {
+            panic!("one warning: {:?}", loaded.warnings);
+        };
+        let file = loaded.files[0].display();
+        assert_eq!(
+            warning.to_string(),
+            format!("{file}:2:12: database.charset: the \"NOPE\" variable is not set; defaulting to a blank string")
         );
+        assert_eq!(warning.kind, ProblemKind::UnsetVariable);
+        assert_eq!(warning.path.as_deref(), Some("database.charset"));
+        assert_eq!(
+            warning.location,
+            Some(Source::File {
+                path: loaded.files[0].clone(),
+                line: 2,
+                column: 12
+            })
+        );
+        assert_eq!(
+            warning.reason,
+            "database.charset: the \"NOPE\" variable is not set; defaulting to a blank string"
+        );
+    }
+
+    #[test]
+    fn a_load_lists_the_settings_whose_variable_is_not_set() {
+        let yaml = "http:\n  allowed_hosts: [a, \"${NOPE}\"]\nsources:\n  crm:\n    database:\n      user: $A$B\n";
+        let fixture = Fixture::new()
+            .env_file(".env", "DBMCP_DB_PASSWORD=${NOPE}\nKEY=${NOPE}\n")
+            .config("dbmcp.yaml", yaml);
+        let loaded = fixture.ok();
+        assert_eq!(loaded.warnings.len(), 5, "{:?}", loaded.warnings);
+        assert_eq!(
+            loaded.unset(),
+            [
+                "database.password",
+                "http.allowed_hosts[1]",
+                "sources.crm.database.user"
+            ]
+        );
+        assert!(Fixture::new().ok().unset().is_empty());
+    }
+
+    #[test]
+    fn a_failed_load_lists_the_settings_whose_variable_is_not_set() {
+        let fixture = Fixture::new().config("a.yaml", "database:\n  user: ${NOPE}\n").config(
+            "b.yaml",
+            "database:\n  host: ${NOPE:?}\n  name: \"${\"\n  charset: ${NOPE}\n",
+        );
+        let error = fixture.load().expect_err("a required variable");
+        assert_eq!(error.unset(), ["database.user", "database.charset", "database.host"]);
+        let kinds: Vec<_> = (error.problems().iter())
+            .map(|problem| (problem.kind, problem.path.clone().expect("a setting")))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (ProblemKind::UnsetVariable, "database.host".to_owned()),
+                (ProblemKind::Malformed, "database.name".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_reference_in_an_env_file_names_its_kind_and_setting() {
+        let fixture = Fixture::new().env_file(
+            ".env",
+            "DBMCP_DB_PASSWORD=${NOPE:?MARKER}\nKEY=${NOPE:?}\nOTHER=${\nBAD KEY=1\n",
+        );
+        let file = fixture.dir.path().join(".env").display().to_string();
+        let error = fixture.load().expect_err("a required variable");
+        let problems = error.problems();
+        let facts: Vec<_> = (problems.iter())
+            .map(|problem| (problem.kind, problem.path.as_deref(), problem.value.as_deref()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::UnsetVariable, Some("database.password"), Some("MARKER")),
+                (ProblemKind::UnsetVariable, None, None),
+                (ProblemKind::Malformed, None, None),
+                (ProblemKind::Syntax, None, None),
+            ]
+        );
+        assert_eq!(
+            problems[0].to_string(),
+            format!("{file}: line 1: DBMCP_DB_PASSWORD: required variable NOPE is missing a value: MARKER")
+        );
+        assert_eq!(
+            problems[0].value_free().to_string(),
+            format!("{file}: line 1: DBMCP_DB_PASSWORD: required variable NOPE is missing a value")
+        );
+        assert_eq!(error.unset(), ["database.password"]);
+    }
+
+    #[test]
+    fn an_isolating_load_lists_the_unset_variables_of_its_broken_entries() {
+        let fixture = isolating(
+            "sources:\n  sales: {}\n  crm:\n    database:\n      host: ${CRM_HOST:?}\n      port: abc\n  \
+             hr:\n    database:\n      backend: sqlite\n",
+        );
+        let loaded = fixture.ok();
+        let facts: Vec<_> = (loaded.broken.iter())
+            .flat_map(|entry| &entry.problems)
+            .map(|problem| (problem.kind, problem.path.as_deref(), problem.location.is_some()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::UnsetVariable, Some("sources.crm.database.host"), true),
+                (ProblemKind::Invalid, Some("sources.hr.database.name"), false),
+            ]
+        );
+        assert_eq!(loaded.unset(), ["sources.crm.database.host"]);
+
+        let mut strict = fixture;
+        strict.options.isolates = false;
+        assert_eq!(strict.load().expect_err("strict").unset(), loaded.unset());
+    }
+
+    #[test]
+    fn each_stage_names_the_kind_of_its_problems() {
+        let kinds = |fixture: Fixture| kinds(&fixture.load().expect_err("load must fail").problems());
+        let mut missing = Fixture::new();
+        missing.options.config_files = vec!["nope.yaml".into()];
+        let mut directory = Fixture::new();
+        directory.options.config_files = vec![directory.dir.path().to_path_buf()];
+        for (fixture, expected) in [
+            (missing, ProblemKind::MissingFile),
+            (directory, ProblemKind::Unreadable),
+            (
+                Fixture::new().env("DBMCP_CONFIG_FILE", "a.yaml,,b.yaml"),
+                ProblemKind::Invalid,
+            ),
+            (Fixture::new().env_file(".env", "not a variable\n"), ProblemKind::Syntax),
+            (Fixture::new().config("a.yaml", "database: [\n"), ProblemKind::Syntax),
+            (
+                Fixture::new().config("a.yaml", "database:\n  port: x\n"),
+                ProblemKind::Invalid,
+            ),
+            (Fixture::new().env("DBMCP_DB_BACKEND", "sqlite"), ProblemKind::Invalid),
+            (
+                Fixture::new().config("a.yaml", "database:\n  ssl: true\n  ssl_ca: nope.pem\n"),
+                ProblemKind::MissingFile,
+            ),
+        ] {
+            assert_eq!(kinds(fixture), [expected]);
+        }
     }
 
     #[test]
@@ -2875,11 +3042,12 @@ pub(crate) mod tests {
     fn telemetry_settings_without_a_mode_warn() {
         let loaded = Fixture::new().env(ENDPOINT, "https://otel.example:4318").ok();
         assert_eq!(
-            loaded.warnings,
+            texts(&loaded.warnings),
             [
                 "telemetry.endpoint set but telemetry.mode is unset, so telemetry is off; set telemetry.mode: otlp to send"
             ]
         );
+        assert_eq!(loaded.warnings[0].kind, ProblemKind::Ignored);
         let yaml = Fixture::new()
             .config(
                 "dbmcp.yaml",
@@ -2887,8 +3055,9 @@ pub(crate) mod tests {
             )
             .ok();
         assert_eq!(yaml.warnings.len(), 1, "{:?}", yaml.warnings);
-        assert!(yaml.warnings[0].starts_with("telemetry.endpoint, telemetry.headers set "));
-        assert!(!yaml.warnings[0].contains("secret"));
+        let warning = yaml.warnings[0].to_string();
+        assert!(warning.starts_with("telemetry.endpoint, telemetry.headers set "));
+        assert!(!warning.contains("secret"));
         for mode in ["otlp", "log"] {
             let loaded = Fixture::new()
                 .env(ENDPOINT, "https://otel.example:4318")

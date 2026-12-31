@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 
-use crate::template;
+use crate::template::{self, TemplateError};
 
 /// A parsed env file: each key's value and 1-based line, in file order.
 ///
@@ -68,8 +68,39 @@ impl EnvFile {
 #[derive(Debug)]
 pub struct Parsed {
     pub file: EnvFile,
-    /// One `path:line: KEY: …` message per unset `${}` reference.
-    pub warnings: Vec<String>,
+    /// One entry per unset `${}` reference.
+    pub warnings: Vec<Unset>,
+}
+
+/// An unset variable that the value of a key read without an operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unset {
+    /// 1-based line the key is set on.
+    pub line: usize,
+    pub key: String,
+    /// The unset variable.
+    pub name: String,
+}
+
+/// One bad statement of an env file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("line {line}: {reason}")]
+pub struct LineError {
+    /// 1-based line the statement starts on.
+    pub line: usize,
+    pub reason: LineReason,
+}
+
+/// Why a statement of an env file is bad.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LineReason {
+    /// The statement cannot be split into a key and a value.
+    #[error("{0}")]
+    Syntax(&'static str),
+
+    /// The value of `key` holds a `${}` reference that fails.
+    #[error("{key}: {error}")]
+    Template { key: String, error: TemplateError },
 }
 
 /// Parses env file `text` read from `path`.
@@ -79,14 +110,18 @@ pub struct Parsed {
 ///
 /// # Errors
 ///
-/// Returns one `line N: reason` message per bad statement. An unterminated
+/// Returns one [`LineError`] per bad statement. An unterminated
 /// quote stops parsing, since the rest of the file cannot be split reliably.
 pub fn parse(
     path: &Path,
     text: &str,
     process: template::Lookup<'_>,
     earlier: template::Lookup<'_>,
-) -> Result<Parsed, Vec<String>> {
+) -> Result<Parsed, Vec<LineError>> {
+    let syntax = |line, reason| LineError {
+        line,
+        reason: LineReason::Syntax(reason),
+    };
     let text = text.trim_prefix('\u{feff}');
     let mut entries: IndexMap<String, (String, usize)> = IndexMap::new();
     let mut errors = Vec::new();
@@ -99,14 +134,14 @@ pub fn parse(
         let key_scan = match scan_key(statement) {
             Ok(scan) => scan,
             Err(reason) => {
-                errors.push(format!("line {line}: {reason}"));
+                errors.push(syntax(line, reason));
                 pos = next_line(text, start);
                 continue;
             }
         };
         let key = statement[..key_scan.key_end].trim_end();
         if key.contains(' ') {
-            errors.push(format!("line {line}: key cannot contain a space"));
+            errors.push(syntax(line, "key cannot contain a space"));
             pos = next_line(text, start);
             continue;
         }
@@ -127,7 +162,7 @@ pub fn parse(
         let (raw, quote, end) = match extract_value(&text[value_start..]) {
             Ok((raw, quote, len)) => (raw, quote, value_start + len),
             Err(reason) => {
-                errors.push(format!("line {line}: {reason}"));
+                errors.push(syntax(line, reason));
                 break;
             }
         };
@@ -136,7 +171,7 @@ pub fn parse(
             let line_end = line_end(text, end);
             let rest = text[end..line_end].trim_start_matches(is_space);
             if !rest.is_empty() && !rest.starts_with('#') {
-                errors.push(format!("line {line}: unexpected text after quoted value"));
+                errors.push(syntax(line, "unexpected text after quoted value"));
                 pos = line_end;
                 continue;
             }
@@ -147,11 +182,19 @@ pub fn parse(
             let mut unset = Vec::new();
             match template::substitute(&raw, &lookup, &mut unset) {
                 Ok(value) => {
-                    warnings.extend(unset.iter().map(|name| unset_warning(path, line, key, name)));
+                    warnings.extend(unset.into_iter().map(|name| Unset {
+                        line,
+                        key: key.to_owned(),
+                        name,
+                    }));
                     value
                 }
                 Err(error) => {
-                    errors.push(format!("line {line}: {key}: {error}"));
+                    let key = key.to_owned();
+                    errors.push(LineError {
+                        line,
+                        reason: LineReason::Template { key, error },
+                    });
                     continue;
                 }
             }
@@ -169,13 +212,6 @@ pub fn parse(
     } else {
         Err(errors)
     }
-}
-
-fn unset_warning(path: &Path, line: usize, key: &str, name: &str) -> String {
-    format!(
-        "{}:{line}: {key}: the \"{name}\" variable is not set; defaulting to a blank string",
-        path.display()
-    )
 }
 
 fn statement_start(text: &str, mut pos: usize) -> Option<usize> {

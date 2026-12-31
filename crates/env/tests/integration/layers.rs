@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use dbmcp_env::Layers;
+use dbmcp_env::{Layers, Unset};
 
 fn process(pairs: &[(&str, &str)]) -> HashMap<String, String> {
     pairs
@@ -13,7 +13,7 @@ fn process(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 }
 
 #[track_caller]
-fn push(layers: &mut Layers<'_>, path: &str, text: &str) -> Vec<String> {
+fn push(layers: &mut Layers<'_>, path: &str, text: &str) -> Vec<Unset> {
     layers.push(Path::new(path), text).expect("valid env file")
 }
 
@@ -79,6 +79,7 @@ fn a_bad_file_is_not_stacked() {
     let process = process(&[]);
     let mut layers = Layers::new(&process);
     let errors = layers.push(Path::new("a.env"), "A=1\nB C=1\n").expect_err("bad key");
+    let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
     assert_eq!(errors, ["line 2: key cannot contain a space"]);
     assert_eq!(layers.var("A"), None, "no line of the bad file is visible");
 }
