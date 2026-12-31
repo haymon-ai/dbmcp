@@ -99,12 +99,14 @@ impl Contributions {
         for contribution in &self.0 {
             mcp = contribution.hooks.route(mcp);
         }
+        let mut pages = axum::Router::new();
         for contribution in &self.0 {
-            if let Some(pages) = contribution.hooks.routes() {
-                mcp = mcp.merge(pages);
+            if let Some(more) = contribution.hooks.routes() {
+                pages = pages.merge(more);
             }
         }
-        mcp
+        // `mcp` last: of two default fallbacks `merge` keeps the second, and only `mcp`'s has the layers.
+        pages.merge(mcp)
     }
 
     /// Closes every extension at once, each in its own task, until `deadline`.

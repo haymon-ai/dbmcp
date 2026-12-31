@@ -785,6 +785,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unknown_path_stays_inside_every_mcp_layer_beside_a_page() {
+        for (order, contributions) in either_order().into_iter().enumerate() {
+            let router = router_with_token(contributions).await;
+
+            let (status, body) = send(router, probe("/nowhere", "localhost")).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "order={order} body={body}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_extension_page_keeps_the_host_and_origin_check_in_either_order() {
         for (order, contributions) in either_order().into_iter().enumerate() {
             let router = router_with_token(contributions).await;
