@@ -188,7 +188,7 @@ impl Inputs {
         if start {
             return Ok(());
         }
-        let spare = Spare::new(loaded.entries.model(), self.options.catalog, !loaded.broken.is_empty()).checked();
+        let spare = Spare::new(loaded.entries.model(), self.options.catalog, !loaded.broken.is_empty());
         // A model already in memory needs no file.
         let unloaded = |privacy: &&privacy::Config| match stage {
             Stage::Reload(process) => !process.loaded(privacy),
@@ -199,7 +199,7 @@ impl Inputs {
             .sources
             .iter()
             .filter_map(|source| source.privacy.as_ref())
-            .chain(spare.as_ref())
+            .chain(spare.checked())
             .filter(unloaded);
         Process::check(configs).map_err(|error| CheckError::Model {
             reason: error.to_string(),

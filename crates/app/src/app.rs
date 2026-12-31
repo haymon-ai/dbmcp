@@ -349,13 +349,12 @@ impl App {
             return Err(refused("extension", problems));
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
-        let spare = Spare::new(
-            loaded.entries.model(),
-            self.catalog.is_some(),
-            !loaded.broken.is_empty(),
-        );
         let seed = Seed {
-            spare,
+            spare: Spare::new(
+                loaded.entries.model(),
+                self.catalog.is_some(),
+                !loaded.broken.is_empty(),
+            ),
             broken: loaded.broken,
             feed: self.catalog.take().map(|Attached(catalog, setup)| Feed {
                 catalog,

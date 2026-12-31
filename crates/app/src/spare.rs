@@ -1,103 +1,87 @@
 //! [`Spare`]: the `privacy.model` the start loads beyond its sources' own models.
-//!
-//! A catalog's sources need it, so it is required: a failure to load it stops
-//! the start, and every check finds its files. A broken config source may need
-//! it once fixed, so it is best-effort: a failure to load it only warns.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use dbmcp_policy::{Process, RedactorInitError};
 use dbmcp_types::privacy;
 use tracing::warn;
 
-/// The spare model of a start, and how much the start depends on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Spare {
     None,
-    BestEffort(PathBuf),
-    Required(PathBuf),
+    /// A broken source may need it once fixed: a failure to load it only warns.
+    BestEffort(privacy::Config),
+    /// A catalog's sources need it: a failure to load it stops the start.
+    Required(privacy::Config),
 }
 
 impl Spare {
-    /// `model` is the model every checked source entry gets.
     pub(crate) fn new(model: Option<&Path>, catalog: bool, broken: bool) -> Self {
-        match model {
-            Some(path) if catalog => Self::Required(path.to_path_buf()),
-            Some(path) if broken => Self::BestEffort(path.to_path_buf()),
-            _ => Self::None,
-        }
-    }
-
-    /// Loads the models of `sources` and this spare; a best-effort spare that fails is left out.
-    pub(crate) fn load<'a>(
-        &self,
-        sources: impl IntoIterator<Item = &'a privacy::Config> + Clone,
-    ) -> Result<Process, RedactorInitError> {
-        let Some(spare) = self.config() else {
-            return Process::new(sources);
+        let Some(model) = model else {
+            return Self::None;
         };
-        let mut all: Vec<&privacy::Config> = sources.clone().into_iter().collect();
-        all.push(&spare);
-        Process::new(all).or_else(|error| {
-            if matches!(self, Self::Required(_)) {
-                return Err(error);
-            }
-            let process = Process::new(sources)?;
-            warn!("a broken source may need a restart once fixed: {error}");
-            Ok(process)
-        })
-    }
-
-    /// The spare whose files every check must find; only a required one.
-    pub(crate) fn checked(&self) -> Option<privacy::Config> {
-        match self {
-            Self::Required(_) => self.config(),
-            Self::None | Self::BestEffort(_) => None,
+        let config = privacy::Config {
+            model: Some(model.to_path_buf()),
+            ..privacy::Config::default()
+        };
+        if catalog {
+            Self::Required(config)
+        } else if broken {
+            Self::BestEffort(config)
+        } else {
+            Self::None
         }
     }
 
-    fn config(&self) -> Option<privacy::Config> {
+    pub(crate) fn load<'a>(
+        &'a self,
+        sources: impl Iterator<Item = &'a privacy::Config> + Clone,
+    ) -> Result<Process, RedactorInitError> {
         match self {
-            Self::None => None,
-            Self::BestEffort(path) | Self::Required(path) => Some(privacy::Config {
-                model: Some(path.clone()),
-                ..privacy::Config::default()
+            Self::None => Process::new(sources),
+            Self::Required(spare) => Process::new(sources.chain([spare])),
+            Self::BestEffort(spare) => Process::new(sources.clone().chain([spare])).or_else(|error| {
+                let process = Process::new(sources)?;
+                warn!("a broken source may need a restart once fixed: {error}");
+                Ok(process)
             }),
+        }
+    }
+
+    /// The spare whose files every check must find.
+    pub(crate) fn checked(&self) -> Option<&privacy::Config> {
+        match self {
+            Self::Required(spare) => Some(spare),
+            Self::None | Self::BestEffort(_) => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::iter::empty;
+    use std::path::Path;
 
     use dbmcp_testing::log::Capture;
-    use dbmcp_types::privacy;
 
     use super::Spare;
 
-    const MISSING: &str = "/nonexistent/ner";
-    const NO_SOURCES: [&privacy::Config; 0] = [];
+    fn spare(catalog: bool, broken: bool) -> Spare {
+        Spare::new(Some(Path::new("/nonexistent/ner")), catalog, broken)
+    }
 
     #[test]
     fn a_catalog_requires_the_spare_and_a_broken_source_only_tries_it() {
-        let model = Path::new(MISSING);
-        let path = PathBuf::from(MISSING);
-        let cases = [
-            (None, false, false, Spare::None),
-            (None, true, true, Spare::None),
-            (Some(model), false, false, Spare::None),
-            (Some(model), false, true, Spare::BestEffort(path.clone())),
-            (Some(model), true, false, Spare::Required(path.clone())),
-            (Some(model), true, true, Spare::Required(path)),
-        ];
-        for (model, catalog, broken, expected) in cases {
-            assert_eq!(
-                Spare::new(model, catalog, broken),
-                expected,
-                "model {model:?}, catalog {catalog}, broken {broken}"
-            );
-        }
+        assert!(matches!(Spare::new(None, true, true), Spare::None));
+        assert!(matches!(spare(false, false), Spare::None));
+        assert!(matches!(spare(false, true), Spare::BestEffort(_)));
+        assert!(matches!(spare(true, false), Spare::Required(_)));
+        assert!(matches!(spare(true, true), Spare::Required(_)));
+    }
+
+    #[test]
+    fn only_a_required_spare_is_checked() {
+        assert!(spare(false, true).checked().is_none());
+        assert!(spare(true, false).checked().is_some());
     }
 
     #[test]
@@ -105,8 +89,8 @@ mod tests {
         let log = Capture::default();
         let _logging = log.install();
 
-        Spare::BestEffort(MISSING.into())
-            .load(NO_SOURCES)
+        spare(false, true)
+            .load(empty())
             .expect("the sources load without the spare");
 
         assert!(
@@ -118,18 +102,8 @@ mod tests {
 
     #[test]
     fn a_required_spare_that_fails_to_load_fails() {
-        Spare::Required(MISSING.into())
-            .load(NO_SOURCES)
+        spare(true, false)
+            .load(empty())
             .expect_err("a catalog's sources need the spare");
-    }
-
-    #[test]
-    fn only_a_required_spare_is_checked() {
-        assert!(Spare::None.checked().is_none());
-        assert!(Spare::BestEffort(MISSING.into()).checked().is_none());
-        let checked = Spare::Required(MISSING.into())
-            .checked()
-            .expect("a required spare is checked");
-        assert_eq!(checked.model, Some(PathBuf::from(MISSING)));
     }
 }
