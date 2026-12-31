@@ -196,8 +196,9 @@ pub(crate) fn read(
         // A list from an env file resolves against that file's directory.
         .map(|(list, dir, source, _)| (list, source.to_string(), dir.unwrap_or(working_dir)));
     let config_files = pick::files(FileKind::Config, &options.config_files, config_list, working_dir, home)?;
+    let stored_dir = options.stored_base();
     let documents =
-        (options.documents.iter()).map(|document| Ok((working_dir.join(&document.name), document.text.clone())));
+        (options.documents.iter()).map(|document| Ok((stored_dir.join(&document.name), document.text.clone())));
     let files = ConfigFiles::read(
         config_files.chain(documents),
         &|name| layers.var(name),

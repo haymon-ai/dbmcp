@@ -15,7 +15,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 ///
 /// The app loads it once before the first config load and again after each
 /// [`Storage::changed`]; its documents are read after the config files, as
-/// `working_dir/<name>`.
+/// `stored_dir/<name>`.
 pub trait Storage: Debug + Send + Sync + 'static {
     /// Reads the stored YAML.
     ///
