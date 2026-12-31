@@ -378,7 +378,7 @@ impl Resolver<'_> {
             let error = if key.trim().is_empty() {
                 Some(ConfigError::EmptyPrivacyKey)
             } else if key.len() < privacy::Config::MIN_KEY_BYTES {
-                Some(ConfigError::PrivacyKeyTooShort(key.len()))
+                Some(ConfigError::PrivacyKeyTooShort)
             } else {
                 None
             };
@@ -2176,10 +2176,7 @@ pub(crate) mod tests {
             Fixture::new(),
         ] {
             let error = fixture.env("DBMCP_PRIVACY_KEY", "short").err();
-            assert!(
-                error.contains("privacy.key must be at least 32 bytes, got 5"),
-                "{error}"
-            );
+            assert!(error.contains("privacy.key must be at least 32 bytes"), "{error}");
         }
     }
 
@@ -2206,10 +2203,7 @@ pub(crate) mod tests {
     #[test]
     fn privacy_key_rules() {
         let error = privacy_fixture("hash").env("DBMCP_PRIVACY_KEY", "s3krt").err();
-        assert!(
-            error.contains("privacy.key must be at least 32 bytes, got 5"),
-            "{error}"
-        );
+        assert!(error.contains("privacy.key must be at least 32 bytes"), "{error}");
         assert!(error.contains("DBMCP_PRIVACY_KEY"), "{error}");
         assert!(!error.contains("s3krt"), "key leaked: {error}");
 

@@ -21,13 +21,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
         if config.query_timeout == 0 {
             errors.push(Diagnostic::new(ConfigError::MaxQueryTimeoutWithoutTimeout).involving(involving));
         } else if config.max_query_timeout < config.query_timeout {
-            errors.push(
-                Diagnostic::new(ConfigError::MaxQueryTimeoutBelowTimeout(
-                    config.max_query_timeout,
-                    config.query_timeout,
-                ))
-                .involving(involving),
-            );
+            errors.push(Diagnostic::new(ConfigError::MaxQueryTimeoutBelowTimeout).involving(involving));
         }
     }
 
@@ -40,8 +34,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
             if let Some(path) = path
                 && !std::path::Path::new(path).exists()
             {
-                errors
-                    .push(Diagnostic::new(ConfigError::FileNotFound(setting.path, path.clone())).involving(&[setting]));
+                errors.push(Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]));
             }
         }
     }
@@ -77,7 +70,7 @@ pub(crate) mod tests {
         let errors = super::database(&config(0, 60)).expect_err("cap without a timeout");
         assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutWithoutTimeout);
         let errors = super::database(&config(30, 10)).expect_err("cap below the timeout");
-        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutBelowTimeout(10, 30));
+        assert_matches!(errors[0].error, ConfigError::MaxQueryTimeoutBelowTimeout);
     }
 
     #[test]
@@ -120,8 +113,7 @@ pub(crate) mod tests {
         let errors = super::database(&config).expect_err("missing ssl ca must fail");
         assert!(errors.iter().any(|e| matches!(
             &e.error,
-            ConfigError::FileNotFound(name, path)
-                if *name == "database.ssl_ca" && path == "/nonexistent/ca.pem"
+            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
         )));
     }
 
@@ -136,9 +128,9 @@ pub(crate) mod tests {
         };
         let errors = super::database(&config).expect_err("three missing files must fail");
         assert_eq!(errors.len(), 3);
-        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca");
-        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_cert");
-        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_key");
+        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name) if *name == "database.ssl_ca");
+        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name) if *name == "database.ssl_cert");
+        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name) if *name == "database.ssl_key");
     }
 
     #[test]
@@ -168,7 +160,7 @@ pub(crate) mod tests {
         );
         assert!(errors.iter().any(|e| matches!(
             &e.error,
-            ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca"
+            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
         )));
     }
 }

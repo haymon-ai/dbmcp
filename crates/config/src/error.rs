@@ -13,6 +13,8 @@ use crate::source::Source;
 use dbmcp_types::{Transport, database};
 
 /// Each message names the setting by its dotted YAML key path.
+///
+/// A source's message quotes no free-form value: it may come from a variable.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("database.name (file path) is required for sqlite")]
@@ -21,16 +23,16 @@ pub enum ConfigError {
     #[error("database.max_query_timeout requires database.query_timeout to be set above 0")]
     MaxQueryTimeoutWithoutTimeout,
 
-    #[error("database.max_query_timeout ({0}) must not be below database.query_timeout ({1})")]
-    MaxQueryTimeoutBelowTimeout(u64, u64),
+    #[error("database.max_query_timeout must not be below database.query_timeout")]
+    MaxQueryTimeoutBelowTimeout,
 
     #[error(
         "database.host: PGHOSTADDR in the environment would override this host name; unset it or use an IP address"
     )]
     HostOverridden,
 
-    #[error("{0}: file not found: {1}")]
-    FileNotFound(&'static str, String),
+    #[error("{0}: file not found")]
+    FileNotFound(&'static str),
 
     #[error("{0} must not be empty when set")]
     EmptyList(&'static str),
@@ -56,8 +58,8 @@ pub enum ConfigError {
     #[error("privacy.key must not be empty when set")]
     EmptyPrivacyKey,
 
-    #[error("privacy.key must be at least 32 bytes, got {0}")]
-    PrivacyKeyTooShort(usize),
+    #[error("privacy.key must be at least 32 bytes")]
+    PrivacyKeyTooShort,
 
     #[error("privacy.rules: {rule}: columns: {items}: catalog segment must be {expected} on {backend}")]
     PrivacyRuleCatalog {

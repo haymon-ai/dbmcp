@@ -430,7 +430,22 @@ mod tests {
             (
                 "sales",
                 json!({"privacy": {"key": "s3cret"}}),
-                "privacy.key must be at least 32 bytes, got 6",
+                "privacy.key must be at least 32 bytes",
+            ),
+            (
+                "sales",
+                json!({"database": {"query_timeout": 30, "max_query_timeout": 10}}),
+                "database.max_query_timeout must not be below database.query_timeout",
+            ),
+            (
+                "sales",
+                json!({"database": {"ssl": true, "ssl_ca": "${SALES_PASSWORD}/gone"}}),
+                "database.ssl_ca: file not found",
+            ),
+            (
+                "sales",
+                json!({"ssh": {"host": "bastion", "user": "ops", "key": "${SALES_PASSWORD}/gone"}}),
+                "ssh.key: file not found",
             ),
             (
                 "sales",
@@ -597,7 +612,7 @@ mod tests {
         let error = Fixture::new()
             .check_with(&json!({}), &[("privacy.key", "s3cret")])
             .expect_err("short key");
-        assert_eq!(error, "privacy.key must be at least 32 bytes, got 6");
+        assert_eq!(error, "privacy.key must be at least 32 bytes");
     }
 
     #[test]

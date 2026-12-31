@@ -28,13 +28,7 @@ pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
     if let Some(key) = &config.key
         && !key.is_file()
     {
-        errors.push(
-            Diagnostic::new(ConfigError::FileNotFound(
-                registry::SSH_KEY.path,
-                key.display().to_string(),
-            ))
-            .involving(&[registry::SSH_KEY]),
-        );
+        errors.push(Diagnostic::new(ConfigError::FileNotFound(registry::SSH_KEY.path)).involving(&[registry::SSH_KEY]));
     }
     if config.key_passphrase.is_some() && config.key.is_none() {
         errors.push(
@@ -53,7 +47,6 @@ pub(crate) fn ssh(config: &ssh::Config) -> Result<(), Vec<Diagnostic>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::assert_matches;
-    use std::path::Path;
 
     use super::*;
     use std::path::PathBuf;
@@ -122,17 +115,7 @@ pub(crate) mod tests {
         };
         let errors = super::ssh(&config).expect_err("must fail");
         assert_eq!(errors.len(), 1);
-        assert_matches!(
-            &errors[0].error,
-            ConfigError::FileNotFound(name, _) if *name == "ssh.key"
-        );
-        assert_eq!(
-            errors[0].to_string(),
-            format!(
-                "ssh.key: file not found: {}",
-                Path::new("/nonexistent/id_ed25519").display()
-            )
-        );
+        assert_eq!(errors[0].to_string(), "ssh.key: file not found");
     }
 
     #[test]
@@ -142,7 +125,7 @@ pub(crate) mod tests {
             ..ssh_config()
         };
         let errors = super::ssh(&config).expect_err("must fail");
-        assert_matches!(&errors[0].error, ConfigError::FileNotFound(_, _));
+        assert_matches!(&errors[0].error, ConfigError::FileNotFound(_));
     }
 
     #[test]
