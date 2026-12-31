@@ -80,12 +80,18 @@ impl Fleet {
         }
     }
 
-    /// A catalog keeps its sources and reads with `entries` from its next read on.
+    /// A catalog keeps its sources; only if `entries` differ is it read again in full, with them.
     pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Remounted {
         match &mut self.0 {
             Kind::Config(running) => running.apply(listed(sources, broken), None),
             Kind::Catalog(catalogued) => {
-                catalogued.entries.send_replace(Arc::new(entries));
+                catalogued.entries.send_if_modified(|running| {
+                    let changed = **running != entries;
+                    if changed {
+                        *running = Arc::new(entries);
+                    }
+                    changed
+                });
                 Remounted::default()
             }
         }

@@ -776,6 +776,23 @@ pub(crate) mod tests {
             ["old", "new"],
             "the catalog is read again with the new variables"
         );
+
+        fake.asked();
+        std::fs::write(&file, "# edited\ntransport: http\n").expect("edit config");
+        reloader.reload().await.expect("reload applies");
+        reloader.fleet_mut().step().await;
+        assert_eq!(fake.names(), ["old", "new"], "no entry depends on the change");
+        assert_eq!(fake.asked(), [1], "only the changes are read");
+
+        std::fs::write(&env, "NAME=newer\n").expect("edit env file");
+        reloader.reload().await.expect("reload applies");
+        reloader.reload().await.expect("reload applies");
+        reloader.fleet_mut().step().await;
+        assert_eq!(
+            fake.names(),
+            ["old", "new", "newer"],
+            "a reload without news keeps the read that is due"
+        );
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
             broken: vec!["two".to_owned()],

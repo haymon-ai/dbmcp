@@ -42,7 +42,7 @@ impl Followed {
 
 pub(crate) struct Follower {
     catalog: Arc<dyn Catalog>,
-    /// Replaced by each applied reload, which asks for the snapshot again.
+    /// Replaced by a reload that changed them, which asks for the snapshot again.
     entries: watch::Receiver<Arc<Entries>>,
     reloaded: watch::Sender<Arc<Entries>>,
     sources: Sources,

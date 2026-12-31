@@ -22,8 +22,9 @@ use crate::validate;
 
 /// Checks single `sources:` entries with the variables and model of one load.
 ///
-/// `Debug` shows neither.
-#[derive(Clone)]
+/// `Debug` shows neither. Equal ones check an entry alike while the files it
+/// names stay.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Entries {
     /// What `${}` reads; never holds `DBMCP_*`.
     variables: HashMap<String, String>,
@@ -730,6 +731,38 @@ mod tests {
     fn debug_shows_no_variable() {
         let entries = Fixture::new().env("SALES_PASSWORD", "s3cret").entries();
         assert_eq!(format!("{entries:?}"), "Entries { .. }");
+    }
+
+    #[test]
+    fn entries_differ_by_whatever_a_check_reads() {
+        let fixture = || {
+            let mut fixture = Fixture::new();
+            fixture.options.working_dir = "/work".into();
+            fixture.options.home = Some("/home/ops".into());
+            fixture.env("SALES_PASSWORD", "old")
+        };
+        let entries = fixture().entries();
+        assert_eq!(entries, fixture().entries());
+        assert_eq!(entries, fixture().env("DBMCP_LOG_LEVEL", "debug").entries());
+
+        let mut stored = fixture();
+        stored.options.stored_dir = Some("/store".into());
+        let mut homeless = fixture();
+        homeless.options.home = None;
+        for (what, other) in [
+            ("value", fixture().env("SALES_PASSWORD", "new")),
+            ("variable", fixture().env("SALES_HOST", "db")),
+            ("stored_dir", stored),
+            ("home", homeless),
+        ] {
+            assert_ne!(entries, other.entries(), "{what}");
+        }
+        let mut model = entries.clone();
+        model.model = Some(registry::Value::Path("/models/ner".into()));
+        assert_ne!(entries, model);
+        let mut address = entries.clone();
+        address.pghostaddr.insert(PGHOSTADDR_VAR.into(), "10.0.0.1".into());
+        assert_ne!(entries, address);
     }
 
     #[test]
