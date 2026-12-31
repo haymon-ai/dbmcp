@@ -135,7 +135,7 @@ impl Extension for Auth {
     }
 
     async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
-        // `authenticates` is not read again, so turning auth on or off needs a restart.
+        // `route` is not read again, so turning auth on or off needs a restart.
         let (Some(login), Some(section)) = (self.0.clone(), config.auth) else {
             return Ok(Reconfigure::Restart);
         };
@@ -145,8 +145,8 @@ impl Extension for Auth {
         }))
     }
 
-    fn authenticates(&self) -> bool {
-        self.0.is_some()
+    fn authenticates(config: &AuthConfig) -> bool {
+        config.auth.is_some()
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {

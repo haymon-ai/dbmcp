@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_cli::Invocation;
-use dbmcp_config::{Entries, LoadOptions, Loaded, Sections, load_with};
+use dbmcp_config::{Document, Entries, LoadOptions, Loaded, Sections};
 use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
@@ -148,8 +148,8 @@ impl App {
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
     /// extension's [`Configuration::validate`](crate::Configuration::validate).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
-    /// so a start can still fail on those. A non-loopback bind that only an
-    /// extension could authenticate is a warning.
+    /// so a start can still fail on those. It refuses a model whose files are
+    /// missing, and a non-loopback bind no extension's sections authenticate.
     ///
     /// Warnings are returned in [`Loaded::warnings`], not logged. A [`catalog`](App::catalog) is not read.
     ///
@@ -248,14 +248,13 @@ impl App {
 
     /// Loads the storage and the config, then starts tracing.
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
-        let schemas = self.fragments();
-        options.authenticates = !self.extensions.is_empty();
         options.catalog = self.catalog.is_some();
-        options.isolates = true;
         if let Some(storage) = &self.storage {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
-        let loaded = load_with(&options, &schemas);
+        let documents = std::mem::take(&mut options.documents);
+        let drafts = Drafts::new(options, self.fragments(), self.checkers());
+        let loaded = drafts.read(documents.clone(), true).await;
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
         let (log_level, warnings) = match &loaded {
@@ -270,50 +269,42 @@ impl App {
         // Read now, so an edit made after the load is seen.
         let watched = Watched::new(&loaded.files);
         Ok(Initialise {
-            options,
-            schemas,
+            drafts,
+            documents,
             loaded,
             sections,
             watched,
         })
     }
 
-    /// Each problem of the extensions' sections, and of the sources if none is valid.
-    fn findings(&mut self, loaded: &Loaded, sections: &Sections) -> Vec<String> {
-        let mut findings = Vec::new();
-        if loaded.config.sources.is_empty() {
-            findings.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
-        }
-        let extensions = self.extensions.iter_mut();
-        findings.extend(extensions.filter_map(|extension| extension.check(sections).err()));
-        findings
-    }
-
     /// Checks the extensions' sections, then initialises the extensions in
     /// plug-in order and reads what they contribute.
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Seed, Contributions), ErrorKind> {
         let Initialise {
-            mut options,
-            schemas,
+            drafts,
+            documents,
             loaded,
             sections,
             watched,
         } = init;
-        let findings = self.findings(&loaded, &sections);
+        let (loaded, sections) = drafts.judge(loaded, sections).await?;
         let warnings = loaded.warnings;
         let refused = |class, problems| ErrorKind::Refused {
             class,
             problems,
             warnings: warnings.clone(),
         };
-        if !findings.is_empty() {
-            return Err(refused("invalid settings", findings));
+        let unkept: Vec<String> = self
+            .extensions
+            .iter_mut()
+            .filter_map(|extension| extension.check(&sections).err())
+            .collect();
+        if !unkept.is_empty() {
+            return Err(refused("invalid settings", unkept));
         }
         let live = watch::Sender::new(Arc::new(loaded.config));
         let reloads = watch::Sender::new(None);
         let (announcer, tool_changes) = Announcer::new();
-        let documents = std::mem::take(&mut options.documents);
-        let drafts = Drafts::new(options, schemas, self.checkers());
         let init = || ExtensionInit {
             config: (),
             global: live.borrow().clone(),
@@ -358,14 +349,6 @@ impl App {
             return Err(refused("extension", problems));
         }
         let contributions: Contributions = contributors.into_iter().map(Contributor::read).collect();
-        let authenticated = contributions.authenticated();
-        // A reload checks with this answer, so it refuses what a restart would.
-        drafts.authenticated(authenticated);
-        if let Some(error) = loaded.unauthenticated
-            && !authenticated
-        {
-            return Err(error.into());
-        }
         let spare = self.catalog.is_some() || !loaded.broken.is_empty();
         let seed = Seed {
             model: loaded.entries.model().filter(|_| spare).map(Path::to_path_buf),
@@ -402,8 +385,8 @@ impl fmt::Debug for Attached {
 
 /// What [`App::load`] read, for [`App::initialise`].
 pub(crate) struct Initialise {
-    options: LoadOptions,
-    schemas: Vec<serde_json::Value>,
+    drafts: Drafts,
+    documents: Vec<Document>,
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
@@ -427,7 +410,7 @@ mod tests {
     use std::fs;
     use std::sync::Mutex;
 
-    use dbmcp_config::{Configuration, Document};
+    use dbmcp_config::Configuration;
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -653,7 +636,16 @@ mod tests {
     async fn an_entry_can_be_checked_without_serving_or_reading_the_catalog() {
         let app = app().catalog(crate::follower::tests::Fake::default(), Setup::FirstCall);
         let mut options = LoadOptions::default();
-        options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: ner.onnx\n")];
+        options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: /nonexistent/ner\n")];
+        let error = app
+            .entries(options.clone())
+            .await
+            .expect_err("a catalog's sources need the model");
+        assert!(matches!(error, CheckError::Model { .. }), "{error:?}");
+
+        let model = model_files();
+        let yaml = format!("privacy:\n  model: '{}'\n", model.path().display());
+        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
 
         let entries = app.entries(options.clone()).await.expect("the config is valid");
         let checked = |entry| entries.check("crm", &entry, &std::collections::BTreeMap::new());
@@ -666,6 +658,27 @@ mod tests {
         options.documents = vec![Document::new("dbmcp.yaml", SQLITE)];
         let error = app.entries(options).await.expect_err("sources belong in the catalog");
         assert!(error.to_string().contains("database.backend"), "{error}");
+    }
+
+    fn model_files() -> TempDir {
+        let dir = TempDir::new().expect("temp dir");
+        crate::check::model_files(dir.path());
+        dir
+    }
+
+    #[test]
+    fn a_check_refuses_a_model_the_start_would_load_whose_files_are_missing() {
+        let error = checked(&app(), "privacy:\n  model: /nonexistent/ner\n").expect_err("the full mode loads it");
+        assert!(
+            error
+                .to_string()
+                .starts_with("privacy.model: NER model load failed: config.json: "),
+            "{error}"
+        );
+
+        checked(&app(), "privacy:\n  mode: none\n  model: /nonexistent/ner\n").expect("no model is loaded");
+        let model = model_files();
+        checked(&app(), &format!("privacy:\n  model: '{}'\n", model.path().display())).expect("every file is there");
     }
 
     #[derive(Debug)]
@@ -1020,19 +1033,19 @@ mod tests {
 
     #[derive(Debug, Default)]
     struct Doorman {
-        on: bool,
+        seen: Arc<Mutex<Vec<String>>>,
     }
 
     impl Extension for Doorman {
         type Config = Greeting;
 
-        async fn init(&mut self, init: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
-            self.on = init.config.greeting.is_some();
+        async fn init(&mut self, _: ExtensionInit<Greeting>, _: &mut Hub) -> Result<(), String> {
+            self.seen.lock().expect("lock").push("init".to_owned());
             Ok(())
         }
 
-        fn authenticates(&self) -> bool {
-            self.on
+        fn authenticates(config: &Greeting) -> bool {
+            config.greeting.is_some()
         }
     }
 
@@ -1046,8 +1059,10 @@ mod tests {
     }
 
     #[test]
-    fn an_exposed_bind_no_extension_authenticates_is_refused() {
-        for mut app in [app(), app().extension(Parting), app().extension(Doorman::default())] {
+    fn an_exposed_bind_no_extension_authenticates_is_refused_before_any_init() {
+        let doorman = Doorman::default();
+        let seen = Arc::clone(&doorman.seen);
+        for mut app in [app(), app().extension(Parting), app().extension(doorman)] {
             let error = prepare(&mut app, EXPOSED).expect_err("refused");
 
             assert!(matches!(error, ErrorKind::Config(_)), "{error:?}");
@@ -1058,6 +1073,7 @@ mod tests {
                 "{error}"
             );
         }
+        assert!(seen.lock().expect("lock").is_empty());
     }
 
     fn checked(app: &App, yaml: &str) -> Result<(Loaded, Sections), CheckError> {
@@ -1104,27 +1120,29 @@ mod tests {
     }
 
     #[test]
-    fn a_check_warns_when_only_an_extension_can_authenticate_an_exposed_bind() {
-        let error = checked(&app(), EXPOSED).expect_err("no extension could");
-        assert!(matches!(error, CheckError::Load(_)), "{error:?}");
+    fn a_check_refuses_an_exposed_bind_unless_an_extensions_sections_authenticate() {
+        for app in [app(), app().extension(Doorman::default())] {
+            let error = checked(&app, EXPOSED).expect_err("nothing authenticates");
+            assert!(
+                matches!(&error, CheckError::Load(_)) && error.to_string().contains("refusing to bind"),
+                "{error:?}"
+            );
+        }
 
-        let (loaded, _) = checked(&app().extension(Doorman::default()), EXPOSED).expect("valid");
-        let [warning] = loaded.warnings.as_slice() else {
-            panic!("one warning: {:?}", loaded.warnings);
-        };
-        assert!(
-            warning.contains("refusing to bind") && warning.ends_with("unless an extension authenticates"),
-            "{warning}"
-        );
+        let app = app().extension(Doorman::default());
+        let (loaded, _) = checked(&app, &format!("{EXPOSED}greeting:\n  text: hello\n")).expect("valid");
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(loaded.unauthenticated.is_none());
     }
 
     #[test]
-    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_an_extension_authenticates() {
-        for (greeting, passes) in [("", false), ("greeting:\n  text: hello\n", true)] {
+    fn a_draft_or_reload_to_an_exposed_bind_is_refused_unless_its_own_sections_authenticate() {
+        const GREETING: &str = "greeting:\n  text: hello\n";
+        for (started, drafted, passes) in [("", "", false), (GREETING, GREETING, true), (GREETING, "", false)] {
             let mut app = app().extension(Doorman::default());
             let mut options = LoadOptions::default();
-            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{greeting}"))];
-            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{greeting}"));
+            options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{started}"))];
+            let draft = Document::new("dbmcp.yaml", format!("{SQLITE}{EXPOSED}{drafted}"));
 
             let checked = runtime().block_on(async {
                 let (start, _) = load_and_initialise(&mut app, options).await.expect("prepares");

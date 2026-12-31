@@ -13,20 +13,27 @@ use crate::extension::Extension;
 use crate::storage::BoxFuture;
 
 /// An initialised extension whose contribution is still to be read.
-pub(crate) struct Contributor(Arc<dyn Hooks>);
+pub(crate) struct Contributor {
+    hooks: Arc<dyn Hooks>,
+    /// [`Extension::authenticates`] for its start sections.
+    authenticates: bool,
+}
 
 impl Contributor {
-    pub(crate) fn new<T: Extension>(extension: Arc<T>) -> Self {
-        Self(extension)
+    pub(crate) fn new<T: Extension>(extension: Arc<T>, authenticates: bool) -> Self {
+        Self {
+            hooks: extension,
+            authenticates,
+        }
     }
 
     pub(crate) fn read(self) -> Contribution {
         Contribution {
-            name: self.0.name(),
-            authenticates: self.0.authenticates(),
-            guard: self.0.guard(),
-            observer: self.0.observer(),
-            hooks: self.0,
+            name: self.hooks.name(),
+            authenticates: self.authenticates,
+            guard: self.hooks.guard(),
+            observer: self.hooks.observer(),
+            hooks: self.hooks,
         }
     }
 }
@@ -42,8 +49,6 @@ pub(crate) struct Contribution {
 trait Hooks: Send + Sync {
     fn name(&self) -> &'static str;
 
-    fn authenticates(&self) -> bool;
-
     fn guard(&self) -> Option<Arc<dyn CallGuard>>;
 
     fn observer(&self) -> Option<Arc<dyn CallObserver>>;
@@ -58,10 +63,6 @@ trait Hooks: Send + Sync {
 impl<T: Extension> Hooks for T {
     fn name(&self) -> &'static str {
         std::any::type_name::<T>()
-    }
-
-    fn authenticates(&self) -> bool {
-        Extension::authenticates(self)
     }
 
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
@@ -171,8 +172,8 @@ impl CallGuard for Shared {
     }
 }
 
-/// Skips `check` and `init`.
+/// Skips `check` and `init`; authenticates nothing.
 #[cfg(test)]
 pub(crate) fn contribution(extension: impl Extension) -> Contribution {
-    Contributor::new(Arc::new(extension)).read()
+    Contributor::new(Arc::new(extension), false).read()
 }

@@ -312,7 +312,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::Extension;
-    use crate::contributions::{Contribution, contribution};
+    use crate::contributions::{Contribution, Contributor, contribution};
     use crate::metrics::Metrics;
     use crate::phase::{self, Phase};
     use crate::sources::Sources;
@@ -714,10 +714,6 @@ mod tests {
     impl Extension for Doorman {
         type Config = ();
 
-        fn authenticates(&self) -> bool {
-            self.on
-        }
-
         fn route(&self, router: axum::Router) -> axum::Router {
             if !self.on {
                 return router;
@@ -735,7 +731,9 @@ mod tests {
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        send(router_with_token(vec![contribution(doorman)]).await, request).await
+        let on = doorman.on;
+        let contribution = Contributor::new(Arc::new(doorman), on).read();
+        send(router_with_token(vec![contribution]).await, request).await
     }
 
     #[tokio::test]

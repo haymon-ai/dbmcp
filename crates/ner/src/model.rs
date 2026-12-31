@@ -21,6 +21,10 @@ const STRIDE: usize = 128;
 /// Maximum tokenized windows fed to one batched forward pass.
 const BATCH_SIZE: usize = 16;
 
+const CONFIG: &str = "config.json";
+const TOKENIZER: &str = "tokenizer.json";
+const ONNX: &str = "model.onnx";
+
 fn environment() -> Result<Environment, Error> {
     // ONNX Runtime allows one live environment per process.
     static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
@@ -66,6 +70,23 @@ impl std::fmt::Debug for Model {
 }
 
 impl Model {
+    /// Checks that every file [`Model::load`] reads is a readable file in `model_dir`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Load`] naming the first file that is missing, unreadable or not a file.
+    pub fn check(model_dir: &Path) -> Result<(), Error> {
+        for name in [CONFIG, TOKENIZER, ONNX] {
+            let file = std::fs::File::open(model_dir.join(name)).and_then(|file| file.metadata());
+            match file {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Err(Error::Load(format!("{name}: not a file"))),
+                Err(error) => return Err(Error::Load(format!("{name}: {error}"))),
+            }
+        }
+        Ok(())
+    }
+
     /// Loads a model from `model_dir` (`config.json`, `tokenizer.json`, `model.onnx`).
     ///
     /// # Errors
@@ -74,12 +95,11 @@ impl Model {
     /// `config.json` lacks a usable `id2label`, the ONNX session fails, or the
     /// first output declares a fixed class count other than the `id2label` length.
     pub fn load(model_dir: &Path) -> Result<Self, Error> {
-        let raw = std::fs::read_to_string(model_dir.join("config.json"))
-            .map_err(|e| Error::Load(format!("config.json: {e}")))?;
+        let raw = std::fs::read_to_string(model_dir.join(CONFIG)).map_err(|e| Error::Load(format!("{CONFIG}: {e}")))?;
         let labels = parse_id2label(&raw)?;
 
-        let mut tokenizer = Tokenizer::from_file(model_dir.join("tokenizer.json"))
-            .map_err(|e| Error::Load(format!("tokenizer.json: {e}")))?;
+        let mut tokenizer =
+            Tokenizer::from_file(model_dir.join(TOKENIZER)).map_err(|e| Error::Load(format!("{TOKENIZER}: {e}")))?;
         tokenizer
             .with_truncation(Some(TruncationParams {
                 max_length: MAX_SEQ_LEN,
@@ -97,8 +117,8 @@ impl Model {
 
         let session = Session::builder(&environment()?)
             .map_err(|e| Error::Load(format!("session builder: {e}")))?
-            .commit_from_file(model_dir.join("model.onnx"))
-            .map_err(|e| Error::Load(format!("model.onnx: {e}")))?;
+            .commit_from_file(model_dir.join(ONNX))
+            .map_err(|e| Error::Load(format!("{ONNX}: {e}")))?;
         let needs_token_type_ids = session.inputs().iter().any(|i| i.name() == "token_type_ids");
         // A dynamic (-1) class dimension is left to the per-call shape check.
         if let Some(shape) = session
@@ -268,9 +288,24 @@ impl Model {
 mod tests {
     use super::*;
 
+    fn testdata() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata")
+    }
+
     fn analyze(case: &str) -> Result<Vec<Vec<Span<()>>>, Error> {
-        let model = Model::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata").join(case))?;
+        let model = Model::load(&testdata().join(case))?;
         model.analyze_batch(&["alice"], |core| (core == "PER").then_some(()), 0.5)
+    }
+
+    #[test]
+    fn a_check_passes_a_model_directory_and_names_the_first_missing_file() {
+        Model::check(&testdata().join("matching")).expect("every file is there");
+
+        let err = Model::check(&testdata()).expect_err("no model files");
+        assert!(
+            matches!(&err, Error::Load(msg) if msg.starts_with("config.json: ")),
+            "{err}"
+        );
     }
 
     #[test]
