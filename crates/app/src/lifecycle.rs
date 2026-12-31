@@ -7,7 +7,9 @@
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
-//! [`Failed`], answered once. A panicked live step leaves the step it began
+//! [`Failed`], answered once. Before the sources build, the first such failure
+//! starts again once on the storage's fallback ([`Retry`]); if that fails too,
+//! the first failure is answered. A panicked live step leaves the step it began
 //! in, and what serves still drains and closes in order. A reload runs inside
 //! its step, raced against the stop signal and the transport's end, so neither
 //! waits for it; either drops it.
@@ -241,6 +243,10 @@ async fn transport(
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
 async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
+    let mut retry = match &state {
+        State::Starting(Starting::Loading(options)) if app.storage.is_some() => Retry::Ready((**options).clone()),
+        State::Starting(_) | State::Live(_) | State::Ended(_) => Retry::Spent,
+    };
     loop {
         let (phase, conditions) = state.status();
         phase::publish(&app.status, phase, conditions);
@@ -249,14 +255,22 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
         state = match state {
             State::Starting(starting) => {
                 let reached = starting.stage();
-                AssertUnwindSafe(starting.advance(app))
+                let falls_back = !matches!(reached, Stage::Building(_));
+                if !falls_back {
+                    retry = Retry::Spent;
+                }
+                let advanced = AssertUnwindSafe(starting.advance(app, retry.left()))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
                         error!(step = from, "a lifecycle step panicked");
                         Err(ErrorKind::Panicked)
-                    })
-                    .unwrap_or_else(|error| State::Ended(End::failed(error, reached)))
+                    });
+                match advanced {
+                    Ok(next) => next,
+                    Err(error) if falls_back => retry.after(app, error, reached).await,
+                    Err(error) => State::Ended(End::failed(error, reached)),
+                }
             }
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
@@ -381,9 +395,10 @@ impl Starting {
         }
     }
 
-    async fn advance(self, app: &mut App) -> Result<State, ErrorKind> {
+    /// `left`: why the newest stored documents failed, once `Loading` holds the fallback.
+    async fn advance(self, app: &mut App, left: Option<&'static str>) -> Result<State, ErrorKind> {
         Ok(match self {
-            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options).await?))),
+            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options, left).await?))),
             Self::Initialising(init) => {
                 let (start, seed, contributions) = app.initialise(*init).await?;
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
@@ -396,6 +411,56 @@ impl Starting {
                 Err(failed) => State::Ended(End::Failed(failed)),
             },
         })
+    }
+}
+
+/// One more start on the storage's fallback after the newest documents failed.
+enum Retry {
+    /// The start's options, before any failure.
+    Ready(LoadOptions),
+    /// The newest documents' failure, answered if the fallback fails too.
+    Retrying(ErrorKind, Stage),
+    Spent,
+}
+
+impl Retry {
+    fn left(&self) -> Option<&'static str> {
+        match self {
+            Self::Retrying(error, _) => Some(left(error)),
+            Self::Ready(_) | Self::Spent => None,
+        }
+    }
+
+    /// The state after a start step failed with `error` at `stage`.
+    async fn after(&mut self, app: &App, error: ErrorKind, stage: Stage) -> State {
+        match std::mem::replace(self, Self::Spent) {
+            Self::Ready(mut options) => {
+                if let Some(documents) = app.fallback().await {
+                    options.documents = documents;
+                    *self = Self::Retrying(error, stage);
+                    return State::Starting(Starting::Loading(Box::new(options)));
+                }
+            }
+            Self::Retrying(first, first_stage) => {
+                warn!(left = left(&error), "the storage's fallback failed to start too");
+                return State::Ended(End::failed(first, first_stage));
+            }
+            Self::Spent => {}
+        }
+        State::Ended(End::failed(error, stage))
+    }
+}
+
+/// Why a start left the stored documents, as logged and settled: value-free.
+fn left(error: &ErrorKind) -> &'static str {
+    match error {
+        ErrorKind::Storage(_) => "storage",
+        ErrorKind::Refused { class: "extension", .. } => "extension",
+        ErrorKind::Panicked => "panicked",
+        ErrorKind::Config(_) | ErrorKind::Refused { .. } | ErrorKind::Source(_) | ErrorKind::Unserved { .. } => "load",
+        ErrorKind::Transport(_) | ErrorKind::Bind(_) | ErrorKind::Io(_) | ErrorKind::Task | ErrorKind::Catalog(_) => {
+            "start"
+        }
     }
 }
 
@@ -707,6 +772,7 @@ fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -716,7 +782,9 @@ mod tests {
 
     use super::{Seed, Spare};
     use crate::ReloadOutcome;
+    use crate::reload::tests::APPLIED;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
+    use crate::storage::tests::Recording;
     use crate::storage::{BoxFuture, Storage};
 
     impl Seed {
@@ -1264,23 +1332,6 @@ mod tests {
         assert_counted(&body, "0");
     }
 
-    #[derive(Debug, Default)]
-    struct Recording(Arc<Mutex<Vec<ReloadOutcome>>>);
-
-    impl Storage for Recording {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(std::future::pending())
-        }
-
-        fn settled(&self, outcome: &ReloadOutcome) {
-            self.0.lock().expect("settled lock").push(outcome.clone());
-        }
-    }
-
     #[tokio::test]
     async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
         let storage = Recording::default();
@@ -1297,11 +1348,7 @@ mod tests {
         }
         serving.abort();
 
-        let applied = ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: Vec::new(),
-        };
-        assert_eq!(*settled.lock().expect("settled lock"), [applied]);
+        assert_eq!(*settled.lock().expect("settled lock"), [APPLIED]);
     }
 
     #[tokio::test]
@@ -1353,6 +1400,228 @@ mod tests {
 
         assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
         assert!(dbmcp_testing::net::is_free(port), "the transport let go of its port");
+    }
+
+    /// Loads `newest`, offers `older` as its fallback, and records each fallback call and settle.
+    #[derive(Debug)]
+    struct Fallback {
+        newest: Result<&'static str, &'static str>,
+        older: Option<&'static str>,
+        calls: Arc<AtomicUsize>,
+        settled: Arc<Mutex<Vec<ReloadOutcome>>>,
+    }
+
+    impl Fallback {
+        fn new(newest: Result<&'static str, &'static str>, older: Option<&'static str>) -> Self {
+            Self {
+                newest,
+                older,
+                calls: Arc::default(),
+                settled: Arc::default(),
+            }
+        }
+    }
+
+    impl Storage for Fallback {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            let newest = self
+                .newest
+                .map(|text| vec![Document::new("stored.yaml", text)])
+                .map_err(str::to_owned);
+            Box::pin(async move { newest })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+
+        fn settled(&self, outcome: &ReloadOutcome) {
+            self.settled.lock().expect("settled lock").push(outcome.clone());
+        }
+
+        fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let older = self.older.map(|text| vec![Document::new("stored.yaml", text)]);
+            Box::pin(async move { older })
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+    struct PickySections {
+        picky: Option<bool>,
+    }
+
+    impl dbmcp_config::Configuration for PickySections {}
+
+    /// Refuses its `init` while `picky` is `true`; counts its `init` calls.
+    #[derive(Debug, Default)]
+    struct Picky(Arc<AtomicUsize>);
+
+    impl crate::Extension for Picky {
+        type Config = PickySections;
+
+        async fn init(&mut self, init: crate::ExtensionInit<PickySections>, _: &mut crate::Hub) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if init.config.picky == Some(true) {
+                return Err("picky: refused".to_owned());
+            }
+            Ok(())
+        }
+    }
+
+    /// Counts its `init` calls.
+    #[derive(Debug, Default)]
+    struct Witness(Arc<AtomicUsize>);
+
+    impl crate::Extension for Witness {
+        type Config = ();
+
+        async fn init(&mut self, _: crate::ExtensionInit<()>, _: &mut crate::Hub) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    /// Options for an in-memory SQLite source served over HTTP on `port`.
+    fn http_options(port: u16) -> dbmcp_config::LoadOptions {
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.environment = [
+            ("DBMCP_TRANSPORT", "http".to_owned()),
+            ("DBMCP_HTTP_PORT", port.to_string()),
+            ("DBMCP_DB_BACKEND", "sqlite".to_owned()),
+            ("DBMCP_DB_NAME", ":memory:".to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .into();
+        options
+    }
+
+    /// Runs `app` until the storage's first load settled; returns how it settled.
+    async fn settles(mut app: crate::App, settled: &Arc<Mutex<Vec<ReloadOutcome>>>) -> Vec<ReloadOutcome> {
+        let serving =
+            tokio::spawn(async move { super::run(&mut app, http_options(dbmcp_testing::net::free_port())).await });
+        for _ in 0..250 {
+            if !settled.lock().expect("settled lock").is_empty() || serving.is_finished() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!serving.is_finished(), "the start serves: {:?}", serving.await);
+        serving.abort();
+        settled.lock().expect("settled lock").clone()
+    }
+
+    fn refused(kind: &'static str) -> ReloadOutcome {
+        ReloadOutcome::Refused {
+            kind,
+            pending_restart: Vec::new(),
+        }
+    }
+
+    const VALID: &str = "log_level: warn\n";
+
+    #[tokio::test]
+    async fn a_newest_config_that_fails_to_load_starts_on_the_fallback() {
+        let storage = Fallback::new(Ok("database: [\n"), Some(VALID));
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        assert_eq!(outcomes, [refused("load")]);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_storage_load_starts_on_the_fallback() {
+        let storage = Fallback::new(Err("store unreachable"), Some(VALID));
+        let settled = Arc::clone(&storage.settled);
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        assert_eq!(outcomes, [refused("storage")]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_init_starts_every_extension_again_on_the_fallback() {
+        let storage = Fallback::new(Ok("picky: true\n"), Some("picky: false\n"));
+        let settled = Arc::clone(&storage.settled);
+        let (first, picky) = (Witness::default(), Picky::default());
+        let (first_inits, picky_inits) = (Arc::clone(&first.0), Arc::clone(&picky.0));
+        let app = crate::App::new("dbmcp", "0.0.0")
+            .storage(storage)
+            .extension(first)
+            .extension(picky);
+
+        let outcomes = settles(app, &settled).await;
+
+        assert_eq!(outcomes, [refused("extension")]);
+        assert_eq!(first_inits.load(Ordering::Relaxed), 2);
+        assert_eq!(picky_inits.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_newest_config_that_serves_settles_as_applied_without_the_fallback() {
+        let storage = Fallback::new(Ok(VALID), Some(VALID));
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        assert_eq!(outcomes, [APPLIED]);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+    }
+
+    /// Runs `app` until its start fails.
+    async fn fails(app: &mut crate::App, options: dbmcp_config::LoadOptions) -> crate::error::ErrorKind {
+        tokio::time::timeout(Duration::from_secs(10), super::run(app, options))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails")
+    }
+
+    #[tokio::test]
+    async fn a_start_without_a_fallback_fails_with_the_newest_failure() {
+        let storage = Fallback::new(Err("store unreachable"), None);
+        let calls = Arc::clone(&storage.calls);
+
+        let error = fails(&mut crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(0)).await;
+
+        assert!(matches!(&error, crate::error::ErrorKind::Storage(_)), "{error:?}");
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failing_fallback_fails_the_start_with_the_first_failure() {
+        let storage = Fallback::new(Err("store unreachable"), Some("database: [\n"));
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
+        let mut app = crate::App::new("dbmcp", "0.0.0").storage(storage);
+        let status = app.status.subscribe();
+
+        let error = fails(&mut app, http_options(0)).await;
+
+        assert!(
+            matches!(&error, crate::error::ErrorKind::Storage(reason) if reason == "store unreachable"),
+            "{error:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(settled.lock().expect("settled lock").is_empty());
+        assert_eq!(status.borrow().phase(), crate::phase::Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_failed_bind_does_not_ask_for_the_fallback() {
+        let taken = std::net::TcpListener::bind((dbmcp_types::http::Config::DEFAULT_HOST, 0)).expect("a free port");
+        let port = taken.local_addr().expect("bound").port();
+        let storage = Fallback::new(Ok(VALID), Some(VALID));
+        let calls = Arc::clone(&storage.calls);
+
+        let error = fails(
+            &mut crate::App::new("dbmcp", "0.0.0").storage(storage),
+            http_options(port),
+        )
+        .await;
+
+        assert!(matches!(&error, crate::error::ErrorKind::Bind(_)), "{error:?}");
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     /// An in-memory SQLite source behind [`no_credentials`].
@@ -2268,7 +2537,7 @@ mod tests {
                         database:\n  backend: sqlite\n  name: ':memory:'\n";
             let mut options = LoadOptions::default();
             options.documents = vec![Document::new("dbmcp.yaml", yaml)];
-            let init = app.load(options).await.expect("the config loads");
+            let init = app.load(options, None).await.expect("the config loads");
             let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
             let Ok(serving) = build(&app, start, seed, contributions).await else {
                 panic!("the build fails");
