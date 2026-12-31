@@ -1759,6 +1759,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_document_resolves_against_the_stored_dir_and_files_against_the_working_dir() {
+        let mut fixture = Fixture::new().config("dbmcp.yaml", "database:\n  ssl_cert: certs/cert.pem\n");
+        let store = fixture.dir.path().join("store");
+        fixture.options.stored_dir = Some(store.clone());
+        fixture.options.documents = vec![Document::new("settings", "database:\n  ssl_ca: certs/ca.pem\n")];
+        let loaded = fixture.ok();
+        let db = &loaded.config.sources[0].database;
+        let cert = fixture.dir.path().join("certs/cert.pem");
+        assert_eq!(db.ssl_ca, Some(store.join("certs/ca.pem").display().to_string()));
+        assert_eq!(db.ssl_cert, Some(cert.display().to_string()));
+    }
+
+    #[test]
     fn a_broken_document_is_named_in_the_error() {
         let mut fixture = Fixture::new();
         fixture.options.documents = vec![Document {
