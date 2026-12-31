@@ -1,6 +1,7 @@
 //! [`Contributions`]: what the extensions give, read once after every `init`.
 //!
-//! A hotreload never gets it, so it cannot read the hooks again.
+//! A hotreload never gets it. [`Plugged`] still carries the hooks, so a hotreload
+//! must not call `guard`, `observer`, `route` or `close` on its plugs.
 
 use std::sync::Arc;
 
