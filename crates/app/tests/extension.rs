@@ -47,7 +47,6 @@ fn build() -> ExitCode {
         .description("A downstream build.")
         .homepage("https://downstream.example")
         .storage(store)
-        .require_guard()
         .extension(Access::default())
         .extension(console)
         // Last, so it wraps the console's routes and can require its trail.
@@ -172,8 +171,8 @@ async fn authenticate(State(login): State<Arc<Login>>, mut request: Request, nex
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AccessConfig {
-    /// The source ids each user may call.
-    access: Option<BTreeMap<String, Vec<String>>>,
+    /// The source ids each user may call; required, so the build never serves unguarded.
+    access: BTreeMap<String, Vec<String>>,
 }
 
 impl Configuration for AccessConfig {}
@@ -191,12 +190,10 @@ impl Extension for Access {
     type Config = AccessConfig;
 
     async fn init(&mut self, init: ExtensionInit<AccessConfig>, _: &mut Hub) -> Result<(), String> {
-        self.0 = init.config.access.map(|users| {
-            Arc::new(Grants {
-                users: RwLock::new(users),
-                announcer: init.announcer,
-            })
-        });
+        self.0 = Some(Arc::new(Grants {
+            users: RwLock::new(init.config.access),
+            announcer: init.announcer,
+        }));
         Ok(())
     }
 
