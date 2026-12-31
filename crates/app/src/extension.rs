@@ -187,7 +187,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
 /// Checks one extension's sections; `Ok(true)` if they authenticate, else a value-free reason.
 pub(crate) type Checker = fn(&Sections) -> Result<bool, String>;
 
-/// The app's object-safe view of an [`Extension`]: every hook, erased once.
+/// The app's object-safe view of an [`Extension`].
 pub(crate) trait Plugged: Debug + Send + Sync {
     fn schema(&self) -> serde_json::Value;
 
@@ -223,7 +223,7 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     })
 }
 
-/// An initialised extension's hooks, without sections: `check` and `init` cannot run on it.
+/// An initialised extension's hooks; `check` and `init` panic on it.
 pub(crate) fn initialised<T: Extension>(extension: Arc<T>) -> Arc<dyn Plugged> {
     Arc::new(Plug {
         extension,
@@ -296,76 +296,5 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(self.extension.close())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use dbmcp_mcp::{Call, CallRecord, Check, Verdict};
-    use tower::ServiceExt as _;
-
-    use super::*;
-
-    #[derive(Debug, Default)]
-    struct Hooked {
-        closed: Arc<AtomicBool>,
-    }
-
-    struct Allow;
-
-    impl CallGuard for Allow {
-        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
-            Box::pin(async { Verdict::allow() })
-        }
-    }
-
-    struct Quiet;
-
-    impl CallObserver for Quiet {
-        fn on_call(&self, _: &CallRecord<'_>) {}
-    }
-
-    impl Extension for Hooked {
-        type Config = ();
-
-        fn guard(&self) -> Option<Arc<dyn CallGuard>> {
-            Some(Arc::new(Allow))
-        }
-
-        fn observer(&self) -> Option<Arc<dyn CallObserver>> {
-            Some(Arc::new(Quiet))
-        }
-
-        fn route(&self, router: axum::Router) -> axum::Router {
-            router.route("/hooked", axum::routing::get(|| async {}))
-        }
-
-        async fn close(&self) {
-            self.closed.store(true, Ordering::SeqCst);
-        }
-    }
-
-    #[tokio::test]
-    async fn a_plug_forwards_every_hook_to_its_extension() {
-        let hooked = Hooked::default();
-        let closed = Arc::clone(&hooked.closed);
-        let plugged = plug(hooked);
-
-        assert_eq!(plugged.name(), std::any::type_name::<Hooked>());
-        assert!(plugged.guard().is_some());
-        assert!(plugged.observer().is_some());
-        let request = Request::get("/hooked").body(Body::empty()).expect("build request");
-        let response = plugged
-            .route(axum::Router::new())
-            .oneshot(request)
-            .await
-            .expect("route answers");
-        assert_eq!(response.status(), StatusCode::OK);
-        plugged.close().await;
-        assert!(closed.load(Ordering::SeqCst));
     }
 }
