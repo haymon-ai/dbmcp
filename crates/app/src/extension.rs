@@ -12,8 +12,6 @@ use crate::announcer::Announcer;
 use crate::check::Drafts;
 use crate::contributions::Contributor;
 use crate::hub::Hub;
-use crate::outcome::ReloadOutcome;
-use crate::phase::Status;
 use crate::storage::BoxFuture;
 
 /// What [`Extension::init`] gets; owned, so an extension may keep any part.
@@ -30,13 +28,11 @@ pub struct ExtensionInit<T> {
     /// its section by source id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
     /// How each hotreload attempt ended; `None` before the first.
-    pub reloads: watch::Receiver<Option<ReloadOutcome>>,
-    /// The lifecycle's [`Phase`](crate::Phase) and conditions, value-free; `starting` during `init`.
-    ///
-    /// Never wait for `serving` in `init`, which the start awaits; a task `init` spawns can wait.
-    ///
-    /// Treat a phase you do not know as not serving, and stop background work once it stops serving.
-    pub status: watch::Receiver<Status>,
+    #[cfg(test)]
+    pub(crate) reloads: watch::Receiver<Option<crate::outcome::ReloadOutcome>>,
+    /// The lifecycle's phase and conditions; `starting` during `init`.
+    #[cfg(test)]
+    pub(crate) status: watch::Receiver<crate::phase::Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
     /// Checks one source entry, by the rules of a config file, before it is stored.
@@ -113,7 +109,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// source under the old sections, even one whose id stayed the same.
     ///
     /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
-    /// `guard`, `observer`, `route` and `open` are not read again: turning
+    /// `guard`, `observer` and `route` are not read again: turning
     /// authentication off live would leave `/mcp` open.
     ///
     /// # Errors
@@ -172,19 +168,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// protection: an empty `http.allowed_origins` turns the `Origin` check off,
     /// and behind a TLS proxy without HSTS an `http://` page of the same host
     /// passes in a browser that sends no `Sec-Fetch-Site`.
-    ///
-    /// Routes for callers that send another `Host` or none go in
-    /// [`Extension::open`].
     fn route(&self, router: axum::Router) -> axum::Router {
-        router
-    }
-
-    /// Adds routes beside `/healthz` and `/readyz`, for scrapers and load balancers.
-    ///
-    /// They skip the bearer and `Host`/`Origin` checks, so any page a browser
-    /// opens can read them (DNS rebinding): answer nothing secret and change
-    /// no state.
-    fn open(&self, router: axum::Router) -> axum::Router {
         router
     }
 
@@ -261,7 +245,9 @@ impl<T: Extension> Plugged for Plug<T> {
             config,
             global: init.global,
             live: init.live,
+            #[cfg(test)]
             reloads: init.reloads,
+            #[cfg(test)]
             status: init.status,
             drafts: init.drafts,
             entries: init.entries,

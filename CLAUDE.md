@@ -24,7 +24,7 @@ ALWAYS verify new or modified code against [CONTRIBUTING.md#documentation](CONTR
 Cargo workspace: root binary `dbmcp` + library crates under `crates/*`. Each crate's `lib.rs` and module `//!` docs describe its internals; read them before changing a crate. Below: what each is for, and the rules its code cannot show.
 
 - **`src/main.rs`** — binary shim over `App::run`; plugs in no extension and sets no storage. **`build.rs`** — macOS link fix; its `//!` says when to delete it.
-- **`app`** — runs the process: `App`, the `Extension`, `Storage` and `Catalog` seams, transports, lifecycle, hotreload, `--check`. `authenticates`, `guard`, `observer`, `route` and `open` are read once, after every `init`; a hotreload never reads them again.
+- **`app`** — runs the process: `App`, the `Extension`, `Storage` and `Catalog` seams, transports, lifecycle, hotreload, `--check`. `authenticates`, `guard`, `observer` and `route` are read once, after every `init`; a hotreload never reads them again.
 - **`cli`** — command line. Only flags: `--config-file`, `--env-file`, and `--check` (only in `parse`); no subcommands.
 - **`config`** — layered loader building `dbmcp_types::Config`; every module private. The loader never reads `std::env` itself.
 - **`types`** — plain config types and privacy vocabulary, no loader. One public module per section; callers qualify by module, no prelude. Enum values are spelled once in `const fn as_str`.

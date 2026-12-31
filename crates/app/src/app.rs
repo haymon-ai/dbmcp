@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use dbmcp_cli::Invocation;
-use dbmcp_config::{Document, Entries, LoadOptions, Loaded, Sections};
+use dbmcp_config::{Document, LoadOptions, Loaded, Sections};
 use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
@@ -17,7 +17,7 @@ use tracing::warn;
 
 use crate::announcer::Announcer;
 use crate::answer;
-use crate::catalog::{Catalog, Readiness, Setup};
+use crate::catalog::{Catalog, Setup};
 use crate::check::{self, CheckError, Drafts};
 use crate::contributions::{Contributions, Contributor};
 use crate::error::ErrorKind;
@@ -59,8 +59,6 @@ pub struct App {
 
     catalog: Option<Attached>,
 
-    pub(crate) readiness: Readiness,
-
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
     extensions: Vec<Box<dyn Plugged>>,
 
@@ -77,7 +75,6 @@ impl App {
             homepage: None,
             storage: None,
             catalog: None,
-            readiness: Readiness::default(),
             extensions: Vec::new(),
             status: watch::Sender::new(Status::STARTING),
         }
@@ -102,21 +99,17 @@ impl App {
         self
     }
 
-    /// Serves the sources of `catalog`, set up when `setup` says.
+    /// Serves the sources of `catalog`.
     ///
     /// A config file may then set no source setting but `privacy.model`, and one from the
     /// environment is ignored with a warning. The catalog is followed even with `hotreload` off.
     /// Telemetry counts the start with the sources whose settings are valid.
-    pub fn catalog(mut self, catalog: impl Catalog, setup: Setup) -> Self {
-        self.catalog = Some(Attached(Arc::new(catalog), setup));
-        self
-    }
-
-    /// What `/readyz` asks for.
     ///
-    /// [`Readiness::Catalog`] without a [`catalog`](App::catalog) acts as [`Readiness::AnySource`].
-    pub fn readiness(mut self, readiness: Readiness) -> Self {
-        self.readiness = readiness;
+    /// Each source's tunnel and privacy are set up at its first call, so a bad key shows
+    /// only then. `/readyz` answers whether the last read of the catalog succeeded, even
+    /// with no sources.
+    pub fn catalog(mut self, catalog: impl Catalog) -> Self {
+        self.catalog = Some(Attached(Arc::new(catalog), Setup::FirstCall));
         self
     }
 
@@ -175,19 +168,6 @@ impl App {
         Drafts::new(options, self.fragments(), self.checkers())
             .check(documents)
             .await
-    }
-
-    /// Returns the check a running app hands its [`Catalog`], without serving.
-    ///
-    /// # Errors
-    ///
-    /// As [`App::check`], which runs first: an entry is checked with the config's `privacy.model`.
-    ///
-    /// # Panics
-    ///
-    /// As [`App::check`].
-    pub async fn entries(&self, options: LoadOptions) -> Result<Entries, CheckError> {
-        self.check(options).await.map(|(loaded, _)| loaded.entries)
     }
 
     fn checkers(&self) -> Vec<Checker> {
@@ -331,7 +311,9 @@ impl App {
             config: (),
             global: live.borrow().clone(),
             live: live.subscribe(),
+            #[cfg(test)]
             reloads: reloads.subscribe(),
+            #[cfg(test)]
             status: self.status.subscribe(),
             drafts: drafts.clone(),
             entries: loaded.entries.clone(),
@@ -638,11 +620,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_entry_can_be_checked_without_serving_or_reading_the_catalog() {
-        let app = app().catalog(crate::follower::tests::Fake::default(), Setup::FirstCall);
+        let app = app().catalog(crate::follower::tests::Fake::default());
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new("dbmcp.yaml", "privacy:\n  model: /nonexistent/ner\n")];
         let error = app
-            .entries(options.clone())
+            .check(options.clone())
             .await
             .expect_err("a catalog's sources need the model");
         assert!(matches!(error, CheckError::Model { .. }), "{error:?}");
@@ -651,7 +633,8 @@ mod tests {
         let yaml = format!("privacy:\n  model: '{}'\n", model.path().display());
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];
 
-        let entries = app.entries(options.clone()).await.expect("the config is valid");
+        let (loaded, _) = app.check(options.clone()).await.expect("the config is valid");
+        let entries = loaded.entries;
         let checked = |entry| entries.check("crm", &entry, &std::collections::BTreeMap::new());
 
         let (source, _) =
@@ -660,7 +643,7 @@ mod tests {
         checked(serde_json::json!({ "database": { "port": "x" } })).expect_err("invalid");
 
         options.documents = vec![Document::new("dbmcp.yaml", SQLITE)];
-        let error = app.entries(options).await.expect_err("sources belong in the catalog");
+        let error = app.check(options).await.expect_err("sources belong in the catalog");
         assert!(error.to_string().contains("database.backend"), "{error}");
     }
 

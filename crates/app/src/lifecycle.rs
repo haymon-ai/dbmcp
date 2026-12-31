@@ -155,7 +155,7 @@ async fn build(app: &App, start: Start, seed: Seed, contributions: Contributions
         }
     };
     dbmcp_telemetry::started(&config, fleet.valid());
-    let readable = fleet.readable(app.readiness);
+    let readable = fleet.readable();
     let mut reloader = Reloader::new(start, process, server.clone(), fleet);
 
     // Installed before the transport starts, so a signal never takes the
@@ -277,7 +277,7 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     }
 }
 
-/// Where the process is; private, so its names may change. [`Phase`] is the public view.
+/// Where the process is; private, so its names may change. [`Phase`] is what `/readyz` answers.
 enum State {
     Starting(Starting),
     Live(Box<Live>),
@@ -860,7 +860,7 @@ mod tests {
             .expect_err("serving fails");
 
         assert!(matches!(ended, ErrorKind::Panicked), "{ended:?}");
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+        assert_eq!(app.status.borrow().phase(), crate::phase::Phase::Failed);
     }
 
     #[tokio::test]
@@ -882,7 +882,7 @@ mod tests {
 
         failed_start(&mut app, vec![unreachable("default")], None).await;
 
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+        assert_eq!(app.status.borrow().phase(), crate::phase::Phase::Failed);
     }
 
     /// Set for a child that runs one of the answered-once tests.
@@ -949,7 +949,7 @@ mod tests {
         let ended = block_on(super::run(&mut app, bad_port()));
 
         assert!(matches!(ended, Err(ErrorKind::Config(_))), "{ended:?}");
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+        assert_eq!(app.status.borrow().phase(), crate::phase::Phase::Failed);
     }
 
     #[derive(Debug)]
@@ -1036,7 +1036,7 @@ mod tests {
             .into();
             let ended = block_on(super::run(&mut app, options));
             assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
-            assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+            assert_eq!(app.status.borrow().phase(), crate::phase::Phase::Failed);
             return;
         }
         // A whole line: the log says the same words.
@@ -1081,7 +1081,7 @@ mod tests {
 
         block_on(failed_start(&mut app, vec![unreachable("default")], None));
 
-        assert_eq!(app.status.borrow().phase(), crate::Phase::Failed);
+        assert_eq!(app.status.borrow().phase(), crate::phase::Phase::Failed);
     }
 
     async fn get(port: u16, path: &str) -> String {
@@ -1098,7 +1098,7 @@ mod tests {
     }
 
     /// `/readyz` before and during an outage of an empty catalog.
-    async fn readiness(readiness: crate::Readiness) -> [bool; 2] {
+    async fn readiness() -> [bool; 2] {
         use crate::follower::tests::Fake;
 
         let fake = Fake::new(Vec::new());
@@ -1106,9 +1106,7 @@ mod tests {
         let mut options = dbmcp_config::LoadOptions::default();
         let yaml = format!("transport: http\nhttp:\n  port: {port}\n");
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];
-        let mut app = crate::App::new("dbmcp", "0.0.0")
-            .catalog(fake.clone(), crate::Setup::Start)
-            .readiness(readiness);
+        let mut app = crate::App::new("dbmcp", "0.0.0").catalog(fake.clone());
         let mut status = app.status.subscribe();
         let serving = tokio::spawn(async move { super::run(&mut app, options).await });
 
@@ -1135,12 +1133,32 @@ mod tests {
 
     #[tokio::test]
     async fn an_app_whose_catalog_is_empty_serves_and_is_ready_once_it_can_be_read() {
-        assert_eq!(readiness(crate::Readiness::Catalog).await, [true, false]);
+        assert_eq!(readiness().await, [true, false]);
     }
 
     #[tokio::test]
-    async fn an_app_whose_catalog_is_empty_is_not_ready_when_it_needs_a_source() {
-        assert_eq!(readiness(crate::Readiness::AnySource).await, [false, false]);
+    async fn a_catalogs_source_is_set_up_at_its_first_call_so_one_that_cannot_be_does_not_fail_the_start() {
+        use crate::follower::tests::{Fake, tunnelled};
+
+        let unopenable = tunnelled("1", "one", "/missing/key".into(), dbmcp_testing::net::free_port());
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.documents = vec![Document::new("dbmcp.yaml", "transport: http\nhttp:\n  port: 0\n")];
+        let mut app = crate::App::new("dbmcp", "0.0.0").catalog(Fake::new(vec![unopenable]));
+        let mut status = app.status.subscribe();
+        let serving = tokio::spawn(async move { super::run(&mut app, options).await });
+
+        let ended = tokio::time::timeout(Duration::from_secs(10), async {
+            let now = status
+                .wait_for(|now| now.phase().serves() || now.phase() == crate::phase::Phase::Failed)
+                .await
+                .expect("the app lives");
+            now.phase()
+        })
+        .await
+        .expect("answers in time");
+        serving.abort();
+
+        assert!(ended.serves(), "{ended:?}");
     }
 
     #[tokio::test]
@@ -1151,7 +1169,7 @@ mod tests {
         let settled = Arc::clone(&storage.0);
         let start = http_start(Vec::new(), Some(Box::new(storage)));
         let seed = Seed {
-            feed: Some(feed(Fake::default(), crate::Setup::Start)),
+            feed: Some(feed(Fake::default(), crate::catalog::Setup::Start)),
             ..Seed::for_test()
         };
         let mut app = crate::App::new("dbmcp", "0.0.0");
@@ -1232,7 +1250,7 @@ mod tests {
         let start = exporting(port);
         let sources = vec![listed("1", "one"), listed("2", "two"), broken("3", "three")];
         let seed = Seed {
-            feed: Some(feed(Fake::new(sources), crate::Setup::FirstCall)),
+            feed: Some(feed(Fake::new(sources), crate::catalog::Setup::FirstCall)),
             ..Seed::for_test()
         };
         let app = crate::App::new("dbmcp", "0.0.0");
@@ -1253,7 +1271,7 @@ mod tests {
 
         let (port, body) = collector();
         let seed = Seed {
-            feed: Some(feed(Fake::default(), crate::Setup::FirstCall)),
+            feed: Some(feed(Fake::default(), crate::catalog::Setup::FirstCall)),
             ..Seed::for_test()
         };
         let app = crate::App::new("dbmcp", "0.0.0");
@@ -1514,7 +1532,7 @@ mod tests {
 
         #[tokio::test]
         async fn a_stop_ends_the_catalog_and_closes_what_it_replaced() {
-            use crate::Setup;
+            use crate::catalog::Setup;
             use crate::follower::tests::{Fake, delta, feed, sqlite as listed};
 
             let fake = Fake::new(vec![listed("1", "one")]);
@@ -1537,9 +1555,7 @@ mod tests {
             let fleet = live.serving.reloader.fleet_mut();
             fleet.follow(drain);
             let closing = fleet.closing();
-            let mut state = fleet
-                .readable(crate::Readiness::Catalog)
-                .expect("a catalog is readable");
+            let mut state = fleet.readable().expect("a catalog is readable");
             // The broken source tells when the change is in.
             let change = delta(vec![crate::follower::tests::broken("2", "two")], &["1"], 2);
             fake.push(Ok(change));

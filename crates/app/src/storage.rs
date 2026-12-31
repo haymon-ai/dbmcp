@@ -4,7 +4,6 @@ use std::fmt::Debug;
 use std::pin::Pin;
 
 use dbmcp_config::Document;
-use tokio::sync::watch;
 
 use crate::outcome::ReloadOutcome;
 
@@ -29,7 +28,7 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// After `false` the app stops waiting, but may still call [`load`](Self::load) and
     /// [`settled`](Self::settled). If only the watch broke, reconnect, then return `true`.
     ///
-    /// Must be cancel-safe, as [`watch::Receiver::changed`] is: the app drops the
+    /// Must be cancel-safe, as [`tokio::sync::watch::Receiver::changed`] is: the app drops the
     /// future at every file check, so keep what was seen in `self`.
     fn changed(&mut self) -> BoxFuture<'_, bool>;
 
@@ -43,14 +42,15 @@ pub trait Storage: Debug + Send + Sync + 'static {
 }
 
 /// Each send is a change; dropping the sender ends the changes.
-impl Storage for watch::Receiver<Vec<Document>> {
+#[cfg(test)]
+impl Storage for tokio::sync::watch::Receiver<Vec<Document>> {
     fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
         let documents = self.borrow().clone();
         Box::pin(async move { Ok(documents) })
     }
 
     fn changed(&mut self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { watch::Receiver::changed(self).await.is_ok() })
+        Box::pin(async move { tokio::sync::watch::Receiver::changed(self).await.is_ok() })
     }
 }
 
