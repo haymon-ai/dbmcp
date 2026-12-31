@@ -206,11 +206,27 @@ pub(crate) trait Plugged: Debug + Send + Sync {
         sections: &'a Sections,
         global: Arc<Config>,
     ) -> BoxFuture<'a, Result<Reconfigure, String>>;
+
+    fn guard(&self) -> Option<Arc<dyn CallGuard>>;
+
+    fn observer(&self) -> Option<Arc<dyn CallObserver>>;
+
+    fn route(&self, router: axum::Router) -> axum::Router;
+
+    fn close(&self) -> BoxFuture<'_, ()>;
 }
 
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
         extension: Arc::new(extension),
+        config: None,
+    })
+}
+
+/// An initialised extension's hooks; `check` and `init` panic on it.
+pub(crate) fn initialised<T: Extension>(extension: Arc<T>) -> Arc<dyn Plugged> {
+    Arc::new(Plug {
+        extension,
         config: None,
     })
 }
@@ -264,5 +280,21 @@ impl<T: Extension> Plugged for Plug<T> {
         global: Arc<Config>,
     ) -> BoxFuture<'a, Result<Reconfigure, String>> {
         Box::pin(async move { self.extension.reconfigure(sections.take()?, global).await })
+    }
+
+    fn guard(&self) -> Option<Arc<dyn CallGuard>> {
+        self.extension.guard()
+    }
+
+    fn observer(&self) -> Option<Arc<dyn CallObserver>> {
+        self.extension.observer()
+    }
+
+    fn route(&self, router: axum::Router) -> axum::Router {
+        self.extension.route(router)
+    }
+
+    fn close(&self) -> BoxFuture<'_, ()> {
+        Box::pin(self.extension.close())
     }
 }
