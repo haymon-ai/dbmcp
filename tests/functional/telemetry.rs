@@ -73,6 +73,7 @@ async fn own_destination_reaches_an_https_collector_through_ssl_ca() {
         notice.starts_with("telemetry: sending "),
         "telemetry did not start: {notice}"
     );
+    dbmcp_telemetry::started(&loaded.config, &loaded.config.sources);
     telemetry.shutdown(dbmcp_telemetry::ExitReason::Stopped).await;
 
     let deadline = Instant::now() + Duration::from_secs(10);

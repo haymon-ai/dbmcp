@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_types::telemetry::{self, Sink};
-use dbmcp_types::{Config, Transport};
+use dbmcp_types::{Config, Source, Transport};
 use http::Uri;
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry_http::HttpClient;
@@ -17,7 +17,7 @@ use ureq::Proxy;
 
 use crate::client::Client;
 use crate::export::{Lane, SHUTDOWN_TIMEOUT};
-use crate::instruments::{ExitReason, Exits, Instruments, SCOPE};
+use crate::instruments::{self, ExitReason, Exits, Instruments, SCOPE};
 use crate::log::Log;
 use crate::resource;
 use crate::sample;
@@ -91,13 +91,11 @@ impl Telemetry {
     }
 }
 
-/// Starts telemetry for `config`'s server and counts `dbmcp.process.starts`.
+/// Starts telemetry for `config`'s server; [`started`] then counts the start.
 ///
-/// Every point carries `network.transport`; the start also carries the
-/// source count and one sampled setting.
-/// Telemetry is off when `config` has no source, `config.telemetry` is `Err`,
-/// or the client or exporter fails to build; [`Telemetry::notice`] then
-/// names the reason.
+/// Every point carries `network.transport`.
+/// Telemetry is off when `config.telemetry` is `Err`, or the client or
+/// exporter fails to build; [`Telemetry::notice`] then names the reason.
 /// Never installs a global meter provider; only the first started pipeline
 /// records. Early exports need a Tokio runtime; outside one, only the
 /// interval and exit exports run.
@@ -107,19 +105,27 @@ pub fn start(config: &Config) -> Telemetry {
         Err(telemetry::Off::Mode) => return Telemetry::default(),
         Err(telemetry::Off::DoNotTrack) => return off("DO_NOT_TRACK"),
     };
-    if config.sources.is_empty() {
-        return off("sources kept outside the config are not supported yet");
-    }
     match provider(telemetry, Proxy::try_from_env()) {
         Ok((provider, notice, interval)) => {
-            // No random number: the start goes without a sample rather than a biased one.
-            let sample = getrandom::u64().ok().map(|draw| sample::pick(config, draw));
             let (telemetry, instruments) = running(provider, notice, interval, config.transport);
-            instruments.install(config.sources.len(), sample);
+            instruments.install();
             telemetry
         }
         Err(reason) => off(&reason),
     }
+}
+
+/// Counts `dbmcp.process.starts` with the number of `sources` and one sampled setting of one of them.
+///
+/// Call it once per process, when the sources it serves are known: those of
+/// `config`, or those kept outside it. Does nothing until [`start`] succeeds.
+pub fn started<'a>(config: &Config, sources: impl IntoIterator<Item = &'a Source>) {
+    let sources: Vec<&Source> = sources.into_iter().collect();
+    // No random number: the start goes without a sample rather than a biased one.
+    let sample = getrandom::u64()
+        .ok()
+        .and_then(|draw| sample::pick(config, &sources, draw));
+    instruments::count_start(sources.len(), sample);
 }
 
 /// The returned instruments are not yet installed process-wide.
@@ -255,12 +261,13 @@ mod tests {
 
     use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
     use opentelemetry_proto::tonic::common::v1::any_value::Value;
+    use opentelemetry_proto::tonic::metrics::v1::metric::Data;
     use prost::Message as _;
 
     use std::sync::mpsc::Receiver;
 
     use dbmcp_types::database::Backend;
-    use dbmcp_types::{Source, SourceId, database};
+    use dbmcp_types::{SourceId, database};
 
     use super::*;
     use crate::collector::{self, Answer, Collector, Gate, Seen, capture, count, ours};
@@ -557,21 +564,81 @@ mod tests {
         assert_eq!(collector.seen().len(), 1, "the exit export alone");
     }
 
-    #[test]
-    fn otlp_process_stopped_at_once_exports_its_start() {
-        let collector = Collector::start(Answer::status(200));
-        let config = Config {
+    fn source(backend: Backend) -> Source {
+        Source {
+            id: SourceId::default(),
+            database: database::Config {
+                backend,
+                ..database::Config::default()
+            },
+            privacy: None,
+            ssh: None,
+        }
+    }
+
+    fn serving(sources: Vec<Source>, telemetry: Result<telemetry::Config, telemetry::Off>) -> Config {
+        Config {
             transport: Transport::Stdio,
-            sources: vec![Source {
-                id: SourceId::default(),
-                database: database::Config::default(),
-                privacy: None,
-                ssh: None,
-            }],
+            sources,
             http: None,
-            telemetry: Ok(collector::config(&collector.url())),
+            telemetry,
             hotreload: false,
-        };
+        }
+    }
+
+    /// The `dbmcp.source.count` of each `dbmcp.process.starts` point.
+    fn source_counts(body: &[u8]) -> Vec<String> {
+        let request = ExportMetricsServiceRequest::decode(body).expect("body decodes");
+        let metrics = request
+            .resource_metrics
+            .iter()
+            .flat_map(|resource| &resource.scope_metrics)
+            .flat_map(|scope| &scope.metrics);
+        metrics
+            .filter(|metric| metric.name == "dbmcp.process.starts")
+            .filter_map(|metric| match &metric.data {
+                Some(Data::Sum(sum)) => Some(&sum.data_points),
+                _ => None,
+            })
+            .flatten()
+            .flat_map(|point| &point.attributes)
+            .filter(|attribute| attribute.key == "dbmcp.source.count")
+            .filter_map(|attribute| match attribute.value.clone()?.value? {
+                Value::StringValue(count) => Some(count),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_config_without_sources_starts_and_counts_the_sources_it_is_told() {
+        let collector = Collector::start(Answer::status(200));
+        let config = serving(Vec::new(), Ok(collector::config(&collector.url())));
+        let sources = [source(Backend::Sqlite), source(Backend::Postgres)];
+
+        let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
+        runtime.block_on(async {
+            let telemetry = start(&config);
+            assert!(
+                telemetry
+                    .notice()
+                    .is_some_and(|notice| notice.starts_with("telemetry: sending ")),
+                "{:?}",
+                telemetry.notice()
+            );
+            started(&config, &sources);
+            telemetry.shutdown(ExitReason::Stopped).await;
+        });
+
+        let seen = collector.seen();
+        assert_eq!(seen.len(), 1, "one exit export");
+        assert_eq!(source_counts(&seen[0].body), ["2"]);
+    }
+
+    #[test]
+    fn a_start_that_is_not_counted_exports_no_start() {
+        let collector = Collector::start(Answer::status(200));
+        let config = serving(vec![source(Backend::Sqlite)], Ok(collector::config(&collector.url())));
 
         let runtime = tokio::runtime::Runtime::new().expect("runtime builds");
         runtime.block_on(async { start(&config).shutdown(ExitReason::Stopped).await });
@@ -579,7 +646,8 @@ mod tests {
         let seen = collector.seen();
         assert_eq!(seen.len(), 1, "one exit export");
         let names = metric_names(&seen[0].body);
-        assert!(names.iter().any(|name| name == "dbmcp.process.starts"), "{names:?}");
+        assert!(names.iter().any(|name| name == "dbmcp.process.exits"), "{names:?}");
+        assert!(!names.iter().any(|name| name == "dbmcp.process.starts"), "{names:?}");
     }
 
     #[test]
@@ -667,19 +735,7 @@ mod tests {
             (telemetry::Off::Mode, None),
             (telemetry::Off::DoNotTrack, Some("telemetry: off (DO_NOT_TRACK)")),
         ] {
-            let config = Config {
-                transport: Transport::Stdio,
-                sources: vec![Source {
-                    id: SourceId::default(),
-                    database: database::Config::default(),
-                    privacy: None,
-                    ssh: None,
-                }],
-                http: None,
-                telemetry: Err(off),
-                hotreload: false,
-            };
-            assert_eq!(start(&config).notice(), expected);
+            assert_eq!(start(&serving(Vec::new(), Err(off))).notice(), expected);
         }
     }
 
