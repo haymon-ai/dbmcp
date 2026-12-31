@@ -1723,7 +1723,7 @@ mod tests {
         use tokio_util::sync::CancellationToken;
         use tower::ServiceExt as _;
 
-        use super::super::{End, Live, Served, State, Step, drive};
+        use super::super::{CLOSE_TIMEOUT, End, Live, Served, State, Step, drive};
         use super::{http_start, no_credentials, sqlite};
         use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
@@ -2004,7 +2004,7 @@ mod tests {
         impl Extension for Closer {
             type Config = ();
 
-            async fn close(&self) {
+            async fn close(&self, _: Instant) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 self.closed.fetch_add(1, Ordering::SeqCst);
                 match self.ending {
@@ -2066,6 +2066,30 @@ mod tests {
             assert!(ended.is_ok(), "{ended:?}");
             assert_eq!(closed.load(Ordering::SeqCst), 3, "each closes");
             assert_eq!(stopped.elapsed().as_secs(), 3, "the hanging one is cut off");
+        }
+
+        #[derive(Debug)]
+        struct Diligent;
+
+        impl Extension for Diligent {
+            type Config = ();
+
+            async fn close(&self, deadline: Instant) {
+                tokio::time::sleep_until(deadline - Duration::from_millis(10)).await;
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn an_extension_may_work_until_the_deadline_it_gets() {
+            let (mut live, stop) = quiet(None).await;
+            live.serving.contributions = Arc::new([contribution(Diligent)].into_iter().collect());
+            stop.cancel();
+            let stopped = Instant::now();
+
+            let ended = drive_to_end(live).await;
+
+            assert!(ended.is_ok(), "{ended:?}");
+            assert_eq!(stopped.elapsed() + Duration::from_millis(10), CLOSE_TIMEOUT);
         }
 
         /// A source that panics as its pools close.
@@ -2157,7 +2181,7 @@ mod tests {
         impl Extension for Closing {
             type Config = ();
 
-            async fn close(&self) {
+            async fn close(&self, _: Instant) {
                 self.0.lock().expect("events lock").push("close");
             }
         }

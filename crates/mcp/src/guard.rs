@@ -16,7 +16,7 @@ use crate::pipe::PANICKED;
 ///
 /// Asked before [`CallObserver::before`](crate::CallObserver::before) and
 /// before the arguments are parsed. A panic refuses the call, as does no
-/// decision from all guards together within 10 seconds.
+/// decision from all guards together within [`GUARD_TIMEOUT`].
 ///
 /// Also asked about every tool, concurrently, when a client lists the tools or
 /// reads the instructions; one not allowed is left out.
@@ -186,12 +186,12 @@ impl Guards {
         self.0.is_empty()
     }
 
-    /// Asks the guards in order until one denies, panics or [`TIMEOUT`] runs out.
+    /// Asks the guards in order until one denies, panics or [`GUARD_TIMEOUT`] runs out.
     pub(crate) async fn decide(&self, call: &Call<'_>) -> Decision {
         if self.is_empty() {
             return Decision::Unguarded;
         }
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = Instant::now() + GUARD_TIMEOUT;
         let mut allowed = None;
         for &(name, ref guard) in self.0.iter() {
             let checked = AssertUnwindSafe(async { guard.check(call).await }).catch_unwind();
@@ -242,10 +242,11 @@ impl Guards {
     }
 }
 
-/// How long the guards together may take to decide on one call or listed tool.
+/// How long all [`CallGuard`]s together may take to decide on one call or listed tool.
 ///
-/// Bounded because rmcp reads no cancel or EOF from stdio during `initialize`.
-const TIMEOUT: Duration = Duration::from_secs(10);
+/// A guard asked later gets what the earlier ones left. Bounded because rmcp
+/// reads no cancel or EOF from stdio during `initialize`.
+pub const GUARD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Shared with [`Verdict::hide`], so a hidden tool reads as an unknown one.
 pub(crate) const NOT_FOUND: &str = "tool not found";
@@ -276,5 +277,35 @@ mod tests {
         let offered = ["slow", "read"].map(|tool| (Call::new("sales", tool, &caller), tool));
 
         assert_eq!(guards.visible(offered).await, ["read"]);
+    }
+
+    struct Takes(Duration);
+
+    impl CallGuard for Takes {
+        fn check<'a>(&'a self, _: &'a Call<'a>) -> Check<'a> {
+            Box::pin(async move {
+                tokio::time::sleep(self.0).await;
+                Verdict::allow()
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_guards_have_exactly_guard_timeout_to_decide() {
+        let caller = http::Extensions::new();
+        let call = Call::new("sales", "read", &caller);
+        let margin = Duration::from_millis(1);
+
+        let inside = Guards::default().with(
+            "inside",
+            Takes(GUARD_TIMEOUT.checked_sub(margin).expect("the limit exceeds the margin")),
+        );
+        let outside = Guards::default().with("outside", Takes(GUARD_TIMEOUT + margin));
+
+        assert!(matches!(inside.decide(&call).await, Decision::Allowed { .. }));
+        assert!(matches!(
+            outside.decide(&call).await,
+            Decision::TimedOut { guard: "outside" }
+        ));
     }
 }

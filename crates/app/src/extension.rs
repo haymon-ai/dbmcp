@@ -7,6 +7,7 @@ use dbmcp_config::{Configuration, Entries, Sections, fragment};
 use dbmcp_mcp::{CallGuard, CallObserver};
 use dbmcp_types::Config;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::announcer::Announcer;
 use crate::check::Drafts;
@@ -177,10 +178,12 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// the transport has ended and [`CallObserver::on_call`] has seen every
     /// call, unless one still runs a second after closing began.
     ///
-    /// All extensions close at the same time, beside the connection pools, and
-    /// share 3 seconds with that wait for the last calls: whatever is unwritten
-    /// then is lost. A panic or a timeout is logged and changes nothing else.
-    fn close(&self) -> impl Future<Output = ()> + Send {
+    /// All extensions close at the same time, beside the connection pools,
+    /// until `deadline`: 3 seconds after closing began, the wait for the last
+    /// calls included. Whatever is unwritten then is lost. A panic or a timeout
+    /// is logged and changes nothing else.
+    fn close(&self, deadline: Instant) -> impl Future<Output = ()> + Send {
+        let _ = deadline;
         async {}
     }
 }
@@ -214,7 +217,7 @@ pub(crate) trait Plugged: Debug + Send + Sync {
 
     fn route(&self, router: axum::Router) -> axum::Router;
 
-    fn close(&self) -> BoxFuture<'_, ()>;
+    fn close(&self, deadline: Instant) -> BoxFuture<'_, ()>;
 }
 
 pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
@@ -295,7 +298,7 @@ impl<T: Extension> Plugged for Plug<T> {
         self.extension.route(router)
     }
 
-    fn close(&self) -> BoxFuture<'_, ()> {
-        Box::pin(self.extension.close())
+    fn close(&self, deadline: Instant) -> BoxFuture<'_, ()> {
+        Box::pin(self.extension.close(deadline))
     }
 }
