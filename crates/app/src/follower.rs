@@ -43,12 +43,13 @@ impl Followed {
 
 pub(crate) struct Follower {
     catalog: Arc<dyn Catalog>,
-    /// Replaced by each applied reload, which asks for the snapshot again.
     entries: watch::Receiver<Arc<Entries>>,
     reloaded: watch::Sender<Arc<Entries>>,
     sources: Sources,
     /// The change last read.
     upto: i64,
+    /// Whether to read the snapshot next; stays set until that succeeds.
+    due: bool,
     followed: watch::Sender<Followed>,
 }
 
@@ -67,9 +68,10 @@ impl Follower {
             reloaded,
             sources: Sources::new(feed.setup, process, server, metrics),
             upto: 0,
+            due: true,
             followed: watch::Sender::default(),
         };
-        let read = follower.read(None).await.map_err(ErrorKind::Catalog)?;
+        let read = follower.read().await.map_err(ErrorKind::Catalog)?;
         let started = follower
             .sources
             .first(read.map_or_default(|(changed, _)| changed))
@@ -118,11 +120,7 @@ impl Follower {
 
     /// Returns whether anything changed.
     pub(crate) async fn step(&mut self) -> bool {
-        let renewed = self.entries.has_changed().unwrap_or(false);
-        let read = self.read((!renewed).then_some(self.upto)).await;
-        if renewed && read.is_err() {
-            self.entries.mark_changed();
-        }
+        let read = self.read().await;
         let was = self.followed.borrow().unreadable;
         match &read {
             Ok(_) if was => info!("the catalog can be read again"),
@@ -141,20 +139,27 @@ impl Follower {
         true
     }
 
-    /// What to [apply](Sources::apply); `None` if nothing changed. Applies nothing, so a dropped read leaves no trace.
-    async fn read(&mut self, since: Option<i64>) -> Result<Option<(Vec<Listed>, Option<Vec<String>>)>, String> {
-        let entries = &self.entries.borrow_and_update().clone();
-        let catalog = &self.catalog;
+    /// What to [apply](Sources::apply); `None` if nothing changed. A dropped read loses nothing.
+    async fn read(&mut self) -> Result<Option<(Vec<Listed>, Option<Vec<String>>)>, String> {
+        let entries = {
+            // One borrow for both, or entries sent in between would count as seen.
+            let current = self.entries.borrow_and_update();
+            self.due |= current.has_changed();
+            Arc::clone(&current)
+        };
         let reading = async {
-            let changes = match since {
-                Some(since) => catalog.changes(since, entries).await?,
-                None => Changes::Resync,
+            let changes = if self.due {
+                Changes::Resync
+            } else {
+                self.catalog.changes(self.upto, &entries).await?
             };
             Ok(match changes {
                 Changes::Unchanged => None,
                 Changes::Delta { changed, gone, upto } => Some((changed, Some(gone), upto)),
                 Changes::Resync => {
-                    let Snapshot { sources, upto } = catalog.snapshot(entries).await?;
+                    self.due = true;
+                    let Snapshot { sources, upto } = self.catalog.snapshot(&entries).await?;
+                    self.due = false;
                     Some((sources, None, upto))
                 }
             })
@@ -231,8 +236,12 @@ pub(crate) mod tests {
             fake
         }
 
-        fn holds(&self, sources: Vec<Listed>, upto: i64) {
+        pub(crate) fn holds(&self, sources: Vec<Listed>, upto: i64) {
             *self.0.all.lock().expect("all lock") = Some(Snapshot { sources, upto });
+        }
+
+        fn forgets(&self) {
+            *self.0.all.lock().expect("all lock") = None;
         }
 
         pub(crate) fn push(&self, next: Result<Changes, String>) {
@@ -459,6 +468,24 @@ pub(crate) mod tests {
         fixture.fake.asked();
         fixture.follower.step().await;
         assert_eq!(fixture.fake.asked(), [9]);
+    }
+
+    #[tokio::test]
+    async fn a_resync_whose_snapshot_fails_stays_due() {
+        let mut fixture = Fixture::new(vec![sqlite("1", "one")]).await;
+        fixture.fake.forgets();
+        fixture.fake.push(Ok(Changes::Resync));
+        fixture.follower.step().await;
+        assert!(fixture.follower.followed().borrow().unreadable);
+
+        fixture.fake.holds(vec![sqlite("1", "one"), sqlite("2", "two")], 2);
+        fixture.follower.step().await;
+
+        assert_eq!(fixture.ids().await, ["one", "two"]);
+        assert!(!fixture.follower.followed().borrow().unreadable);
+        assert_eq!(fixture.fake.asked(), [1], "the snapshot is read without asking again");
+        fixture.follower.step().await;
+        assert_eq!(fixture.fake.asked(), [2], "once read, it is no longer due");
     }
 
     #[tokio::test]

@@ -88,12 +88,15 @@ impl Fleet {
         }
     }
 
-    /// A catalog keeps its sources and reads with `entries` from its next read on.
+    /// A catalog keeps its sources; a broken one has it read again, as a file it lacked may exist now.
     pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Remounted {
         match &mut self.0 {
             Kind::Config(running) => running.apply(listed(sources, broken), None),
             Kind::Catalog(catalogued) => {
-                catalogued.entries.send_replace(Arc::new(entries));
+                let broken = !catalogued.followed.borrow().broken.is_empty();
+                if broken || **catalogued.entries.borrow() != entries {
+                    catalogued.entries.send_replace(Arc::new(entries));
+                }
                 Remounted::default()
             }
         }

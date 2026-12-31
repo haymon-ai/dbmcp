@@ -19,7 +19,8 @@ pub trait Catalog: Send + Sync + 'static {
     /// Every source, in the order the tools are listed.
     ///
     /// `entries` checks one entry of settings; using it is optional.
-    /// Also read again once a hotreload applied, as `${}` variables may have changed.
+    /// A hotreload has it read again only if `entries` changed or a source is broken;
+    /// return [`Changes::Resync`] when anything else it depends on changes, such as a file.
     fn snapshot<'a>(&'a self, entries: &'a Entries) -> BoxFuture<'a, Result<Snapshot, String>>;
 
     /// What changed after `since`; asked every second, so it must be cheap when nothing did.
@@ -58,7 +59,7 @@ pub enum Changes {
         /// The newest change it holds.
         upto: i64,
     },
-    /// The changes after `since` are not known: read the snapshot.
+    /// The changes after `since` are not known: the snapshot is read until that succeeds.
     Resync,
 }
 

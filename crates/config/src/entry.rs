@@ -23,7 +23,7 @@ use crate::validate;
 /// Checks single `sources:` entries with the variables and model of one load.
 ///
 /// `Debug` shows neither.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Entries {
     /// What `${}` reads; never holds `DBMCP_*`.
     variables: HashMap<String, String>,
@@ -730,6 +730,15 @@ mod tests {
     fn debug_shows_no_variable() {
         let entries = Fixture::new().env("SALES_PASSWORD", "s3cret").entries();
         assert_eq!(format!("{entries:?}"), "Entries { .. }");
+    }
+
+    #[test]
+    fn entries_differ_by_a_variable_but_not_by_a_setting() {
+        let fixture = Fixture::new().env("SALES_PASSWORD", "old");
+        let entries = fixture.entries();
+        let fixture = fixture.env("DBMCP_LOG_LEVEL", "debug");
+        assert_eq!(entries, fixture.entries());
+        assert_ne!(entries, fixture.env("SALES_PASSWORD", "new").entries());
     }
 
     #[test]
