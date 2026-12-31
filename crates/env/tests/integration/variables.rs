@@ -1,8 +1,8 @@
-//! `variables` and `is_reference`: the names a template reads, by the grammar `substitute` resolves.
+//! `variables`, `is_reference` and `literal`: what a template reads, by the grammar `substitute` resolves.
 
 use std::collections::BTreeSet;
 
-use dbmcp_env::{MAX_DEPTH, TemplateError, is_reference, substitute, variables};
+use dbmcp_env::{MAX_DEPTH, TemplateError, is_reference, literal, substitute, variables};
 
 #[track_caller]
 fn names(template: &str) -> Vec<String> {
@@ -92,4 +92,34 @@ fn an_error_in_a_branch_substitute_skips_is_refused() {
         substitute(template, &lookup, &mut Vec::new()).as_deref(),
         Ok("secretallowed")
     );
+}
+
+#[test]
+fn literal_is_the_text_every_env_gives() {
+    for (template, text) in [
+        ("", ""),
+        ("plain", "plain"),
+        ("a$$b", "a$b"),
+        ("$${X}", "${X}"),
+        ("5$", "5$"),
+    ] {
+        assert_eq!(literal(template), Ok(Some(text.to_owned())), "{template}");
+    }
+    for template in ["$X", "a${X}", "${X:-b}", "${X:?set it}", "$$${X+b}"] {
+        assert_eq!(literal(template), Ok(None), "{template}");
+    }
+}
+
+#[test]
+fn literal_refuses_only_what_every_env_refuses() {
+    for template in ["${", "a${1}", "${X}${"] {
+        assert_eq!(literal(template), Err(TemplateError::Invalid), "{template}");
+    }
+    // A set variable skips the malformed default.
+    let template = "${X:-${1}}";
+    assert_eq!(
+        substitute(template, &|_| Some("x".into()), &mut Vec::new()),
+        Ok("x".into())
+    );
+    assert_eq!(literal(template), Ok(None));
 }

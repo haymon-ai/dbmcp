@@ -204,6 +204,7 @@ pub(crate) fn to_json(node: &Node) -> Value {
         Node::UInt(value) => Value::from(*value),
         Node::Float(value) => Value::from(*value),
         Node::Str(value) => Value::String(value.clone()),
+        Node::Unknown => Value::String(String::new()),
         Node::Seq(items) => Value::Array(items.iter().map(|item| to_json(&item.value)).collect()),
         Node::Map(entries) => Value::Object(
             entries

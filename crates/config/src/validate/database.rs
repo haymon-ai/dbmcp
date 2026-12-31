@@ -25,20 +25,6 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
         }
     }
 
-    if config.ssl {
-        for (setting, path) in [
-            (registry::DB_SSL_CA, &config.ssl_ca),
-            (registry::DB_SSL_CERT, &config.ssl_cert),
-            (registry::DB_SSL_KEY, &config.ssl_key),
-        ] {
-            if let Some(path) = path
-                && !std::path::Path::new(path).exists()
-            {
-                errors.push(Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]));
-            }
-        }
-    }
-
     into_result(errors)
 }
 
@@ -101,66 +87,5 @@ pub(crate) mod tests {
                 .iter()
                 .any(|e| matches!(&e.error, ConfigError::MissingSqliteDatabase))
         );
-    }
-
-    #[test]
-    fn validate_rejects_missing_ssl_ca_path() {
-        let config = database::Config {
-            ssl: true,
-            ssl_ca: Some("/nonexistent/ca.pem".into()),
-            ..database::Config::default()
-        };
-        let errors = super::database(&config).expect_err("missing ssl ca must fail");
-        assert!(errors.iter().any(|e| matches!(
-            &e.error,
-            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
-        )));
-    }
-
-    #[test]
-    fn validate_collects_all_three_missing_ssl_paths_in_ca_cert_key_order() {
-        let config = database::Config {
-            ssl: true,
-            ssl_ca: Some("/nope/ca.pem".into()),
-            ssl_cert: Some("/nope/cert.pem".into()),
-            ssl_key: Some("/nope/key.pem".into()),
-            ..database::Config::default()
-        };
-        let errors = super::database(&config).expect_err("three missing files must fail");
-        assert_eq!(errors.len(), 3);
-        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name) if *name == "database.ssl_ca");
-        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name) if *name == "database.ssl_cert");
-        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name) if *name == "database.ssl_key");
-    }
-
-    #[test]
-    fn validate_skips_ssl_checks_when_ssl_disabled() {
-        let config = database::Config {
-            ssl: false,
-            ssl_ca: Some("/nonexistent/ca.pem".into()),
-            ..database::Config::default()
-        };
-        super::database(&config).expect("ssl off must skip cert checks");
-    }
-
-    #[test]
-    fn validate_accumulates_sqlite_name_and_ssl_errors() {
-        let config = database::Config {
-            backend: database::Backend::Sqlite,
-            name: None,
-            ssl: true,
-            ssl_ca: Some("/nope/ca.pem".into()),
-            ..database::Config::default()
-        };
-        let errors = super::database(&config).expect_err("must fail");
-        assert!(
-            errors
-                .iter()
-                .any(|e| matches!(&e.error, ConfigError::MissingSqliteDatabase))
-        );
-        assert!(errors.iter().any(|e| matches!(
-            &e.error,
-            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
-        )));
     }
 }

@@ -508,6 +508,10 @@ impl Resolver<'_> {
     }
 
     fn rules(&self) -> &[Rule] {
+        // The backend decides which keys are the same column.
+        if self.settings.is_unknown(registry::DB_BACKEND) {
+            return &[];
+        }
         match self.settings.get(registry::PRIVACY_RULES) {
             None => &[],
             Some(Value::Rules(rules)) => rules,

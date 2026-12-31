@@ -21,7 +21,7 @@ use dbmcp_types::{database, privacy};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rule {
     pub name: String,
-    /// Each listed column's keys, one per brace alternative, in bash order.
+    /// Each listed column's keys, one per brace alternative, in bash order; none when unknown.
     pub columns: Vec<Vec<Key>>,
     pub entity: Entity,
     /// The rule's operator; `None` inherits `privacy.operator`.
@@ -302,6 +302,7 @@ fn columns(node: &Node) -> Result<Vec<Vec<Key>>, String> {
 fn key(node: &Node) -> Result<Vec<Key>, String> {
     let text = match node {
         Node::Str(text) => text,
+        Node::Unknown => return Ok(Vec::new()),
         // An unquoted `!`, `[`, `{` or `?` key is YAML syntax; a local tag may be the key itself.
         Node::Unsupported(tag) if node::is_type_tag(tag) => return Err(registry::unsupported_tag(tag)),
         Node::Unsupported(_) => return Err("YAML tag; quote keys that start with !".into()),
@@ -332,6 +333,8 @@ fn entity(node: &Node) -> Result<Entity, String> {
         Node::Str(text) => text
             .parse()
             .map_err(|_| "unknown entity type; see the data types page".into()),
+        // Any entity will do: no check reads it, and a source with unknown values is never served.
+        Node::Unknown => Ok(Entity::Url),
         Node::Unsupported(tag) => Err(registry::unsupported_tag(tag)),
         other => Err(unexpected("string", other)),
     }
@@ -340,7 +343,7 @@ fn entity(node: &Node) -> Result<Entity, String> {
 /// Casts a rule's operator like `privacy.operator`; `null` inherits it.
 fn operator(node: &Node) -> Result<Option<privacy::Operator>, String> {
     match node {
-        Node::Null => Ok(None),
+        Node::Null | Node::Unknown => Ok(None),
         Node::Str(text) => choices::PRIVACY_OPERATOR
             .iter()
             .find(|(name, _)| name == text)

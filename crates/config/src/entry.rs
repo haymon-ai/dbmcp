@@ -11,12 +11,13 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use serde_saphyr::Location;
 
+use crate::error::{ConfigError, Diagnostic};
 use crate::interpolate::interpolate;
 use crate::loader::Resolver;
 use crate::node::{Node, SpannedNode, leaf, unlocated};
 use crate::options::LoadOptions;
 use crate::problem::{Problem, ProblemKind};
-use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL};
+use crate::registry::{self, PGHOSTADDR_VAR, PRIVACY_MODEL, Setting};
 use crate::settings::{self, Settings};
 use crate::validate;
 
@@ -92,34 +93,15 @@ impl Entries {
         entry: &Value,
         secrets: &BTreeMap<String, SecretString>,
     ) -> Result<(Source, Vec<Problem>), Vec<Problem>> {
-        let unknown: Vec<Problem> = secrets
-            .keys()
-            .filter(|path| !Self::SECRETS.contains(&path.as_str()))
-            .map(|path| {
-                let expected = Self::SECRETS.join(", ");
-                let text = format!("not a secret of a source; expected one of {expected}");
-                Problem::setting(ProblemKind::Invalid, path, text)
-            })
-            .collect();
-        if !unknown.is_empty() {
-            return Err(unknown);
-        }
-
-        let mut entry = tree(entry);
-        // A value a secret replaces is never read.
-        for path in secrets.keys() {
-            set(&mut entry, path, Node::Null);
-        }
+        let mut entry = without(entry, secrets)?;
         let lookup = |name: &str| self.variables.get(name).cloned();
         let mut errors = unset_secrets(&entry, &lookup);
-        let outcome = interpolate(&mut entry, None, &lookup);
+        let outcome = interpolate(&mut entry, None, Some(&lookup));
         errors.extend(outcome.errors);
         if !errors.is_empty() {
             return Err(errors);
         }
-        for (path, secret) in secrets {
-            set(&mut entry, path, Node::Str(secret.expose_secret().to_owned()));
-        }
+        insert(&mut entry, secrets);
 
         let home = self.home.as_deref();
         let (id, settings) = settings::entry(id, entry, &self.stored_dir, home, self.model.clone())?;
@@ -137,6 +119,89 @@ impl Entries {
         }
         Err(problems.iter().map(|problem| problem.error.problem()).collect())
     }
+
+    /// Checks `entry` as [`check`](Self::check) does, but for any machine that may serve it.
+    ///
+    /// It reads no environment variable, file, home directory or `PGHOSTADDR`,
+    /// so what passes can still fail [`check`](Self::check) where it is served.
+    /// A value that reads a `${}` variable is unknown: only what no value could
+    /// make valid is a problem.
+    ///
+    /// # Errors
+    ///
+    /// Returns each problem that every machine would find; its path is the one inside the entry.
+    pub fn check_portable(
+        id: &str,
+        entry: &Value,
+        secrets: &BTreeMap<String, SecretString>,
+    ) -> Result<(), Vec<Problem>> {
+        let mut entry = without(entry, secrets)?;
+        let malformed = interpolate(&mut entry, None, None).errors;
+        if !malformed.is_empty() {
+            return Err(malformed);
+        }
+        insert(&mut entry, secrets);
+
+        // The serving machine has a home, so `ssh.known_hosts` has a default there.
+        let home = Some(Path::new("~"));
+        let (id, settings) = settings::entry(id, entry, Path::new(""), home, None)?;
+        let resolver = Resolver {
+            settings: &settings,
+            home,
+            environment: &HashMap::new(),
+        };
+        let mut diagnostics = Vec::new();
+        let source = resolver.serve(&id, &mut diagnostics);
+        let mut problems = validate::rules(&source);
+        problems.extend(diagnostics);
+        problems.retain(|problem| !undecided(problem, &settings));
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(problems.iter().map(|problem| problem.error.problem()).collect())
+    }
+}
+
+/// The tree of `entry` without the values that `secrets` replace, which are never read.
+fn without(entry: &Value, secrets: &BTreeMap<String, SecretString>) -> Result<SpannedNode, Vec<Problem>> {
+    let unknown: Vec<Problem> = secrets
+        .keys()
+        .filter(|path| !Entries::SECRETS.contains(&path.as_str()))
+        .map(|path| {
+            let expected = Entries::SECRETS.join(", ");
+            let text = format!("not a secret of a source; expected one of {expected}");
+            Problem::setting(ProblemKind::Invalid, path, text)
+        })
+        .collect();
+    if !unknown.is_empty() {
+        return Err(unknown);
+    }
+    let mut entry = tree(entry);
+    for path in secrets.keys() {
+        set(&mut entry, path, Node::Null);
+    }
+    Ok(entry)
+}
+
+fn insert(entry: &mut SpannedNode, secrets: &BTreeMap<String, SecretString>) {
+    for (path, secret) in secrets {
+        set(entry, path, Node::Str(secret.expose_secret().to_owned()));
+    }
+}
+
+/// Whether another value of an unknown setting could fix the problem.
+fn undecided(problem: &Diagnostic, settings: &Settings) -> bool {
+    let unknown = |setting: &Setting| settings.is_unknown(*setting);
+    // These ask only whether the involved settings are set, and an unknown one is.
+    let by_presence = matches!(
+        problem.error,
+        ConfigError::SshSqliteUnsupported
+            | ConfigError::MissingSshHost
+            | ConfigError::MissingSshUser
+            | ConfigError::MissingSshAuth
+            | ConfigError::SshKeyPassphraseWithoutKey
+    );
+    problem.missing.iter().any(unknown) || !by_presence && problem.involved.iter().any(|(setting, _)| unknown(setting))
 }
 
 /// Names each secret that is one reference to an unset variable.
@@ -283,6 +348,12 @@ mod tests {
             .env("BLANK", "");
         fixture.write("home/id", "");
         let checked = fixture.entries().check(id, entry, &BTreeMap::new());
+        if let Err(portable) = Entries::check_portable(id, entry, &BTreeMap::new()) {
+            let found = checked
+                .as_ref()
+                .expect_err("a portable problem is one on every machine");
+            assert!(portable.iter().all(|problem| found.contains(problem)), "{portable:?}");
+        }
         match (fixture.file(id, entry), checked) {
             (Ok(loaded), Ok((source, warnings))) => {
                 assert_eq!(kinds(&loaded.warnings), kinds(&warnings), "{entry}");
@@ -565,6 +636,164 @@ mod tests {
         );
         let whole = &facts(json!([]))[0];
         assert_eq!((whole.0, whole.1.as_deref()), (ProblemKind::Invalid, None));
+    }
+
+    #[track_caller]
+    fn portable(entry: &Value) -> Vec<String> {
+        let checked = Entries::check_portable("sales", entry, &BTreeMap::new());
+        checked.map_or_else(|problems| texts(&problems), |()| Vec::new())
+    }
+
+    #[test]
+    fn a_portable_check_needs_no_file_or_home() {
+        let entry = json!({
+            "database": {
+                "backend": "postgres", "host": "db.internal",
+                "ssl": true, "ssl_ca": "gone.pem", "ssl_cert": "gone.pem", "ssl_key": "gone.pem",
+            },
+            "ssh": {"host": "bastion", "user": "ops", "key": "~/gone"},
+        });
+        assert_eq!(portable(&entry), [""; 0]);
+
+        let mut fixture = Fixture::new();
+        fixture.options.home = None;
+        let found = fixture.check(&entry).expect_err("this machine lacks them");
+        assert_eq!(found.lines().count(), 5, "{found}");
+    }
+
+    #[test]
+    fn a_portable_check_leaves_pghostaddr_to_the_serving_machine() {
+        let entry = json!({"database": {"backend": "postgres", "host": "db.internal"}});
+        let found = Fixture::new().env("PGHOSTADDR", "10.0.0.9").check(&entry);
+        assert!(found.expect_err("overridden here").contains("PGHOSTADDR"));
+        assert_eq!(portable(&entry), [""; 0]);
+    }
+
+    #[test]
+    fn a_portable_check_refuses_what_every_machine_refuses() {
+        for (entry, expected) in [
+            (json!([]), "expected mapping, found sequence"),
+            (json!({"database": "${DB}"}), "database: expected mapping, found string"),
+            (
+                json!({"database": {"port": 70000, "host": "${HOST}"}}),
+                "database.port: must be at most 65535",
+            ),
+            (
+                json!({"database": {"password": "s3cret${"}}),
+                "database.password: invalid interpolation format; escape a literal $ as $$",
+            ),
+            (
+                json!({"database": {"port": "$$5"}}),
+                "database.port: expected non-negative integer, found string",
+            ),
+            (
+                json!({"database": {"backend": "sqlite", "host": "${HOST}"}}),
+                "database.name (file path) is required for sqlite",
+            ),
+            (
+                json!({"database": {"query_timeout": 30, "max_query_timeout": 10, "user": "${USER}"}}),
+                "database.max_query_timeout must not be below database.query_timeout",
+            ),
+            (
+                json!({"database": {"backend": "sqlite", "name": "${FILE}"},
+                    "ssh": {"host": "${HOST}", "user": "ops", "password": "${PASS}"}}),
+                "ssh.host: not supported with the sqlite backend",
+            ),
+            (
+                json!({"ssh": {"password": "${PASS}"}}),
+                "ssh.host is required when other ssh settings are set",
+            ),
+            (
+                json!({"ssh": {"host": "${HOST}", "password": "${PASS}"}}),
+                "ssh.user is required when ssh.host is set",
+            ),
+            (
+                json!({"ssh": {"host": "${HOST}", "user": "${USER}"}}),
+                "ssh.password or ssh.key is required when ssh.host is set",
+            ),
+            (
+                json!({"ssh": {"host": "${HOST}", "user": "ops", "password": "pw", "key_passphrase": "${PASS}"}}),
+                "ssh.key_passphrase requires ssh.key",
+            ),
+            (
+                json!({"privacy": {"key": "s3cret"}}),
+                "privacy.key must be at least 32 bytes",
+            ),
+            (
+                json!({"privacy": {"categories": ["${ONE}", "s3cret"]}}),
+                "privacy.categories: item 1: expected one of personal, financial, government, contact, network, \
+                 digital-identity, crypto",
+            ),
+            (
+                json!({"privacy": {"categories": ["contact", "${ONE}", "contact"]}}),
+                "privacy.categories: duplicate entry 'contact'",
+            ),
+            (
+                json!({"privacy": {"rules": "${RULES}"}}),
+                "privacy.rules: expected mapping, found string",
+            ),
+            (
+                json!({"privacy": {"rules": {"emails": {"columns": "${COLUMNS}", "entity": "URL"}}}}),
+                "privacy.rules: emails: columns: expected sequence, found string",
+            ),
+            (
+                json!({"database": {"name": "${NAME}"}, "privacy": {"rules": {
+                    "emails": {"columns": ["${ONE}", "users.email", "users.email"], "entity": "${ENTITY}"},
+                }}}),
+                "privacy.rules: emails: columns: item 2 repeats item 1",
+            ),
+        ] {
+            assert_eq!(portable(&entry), [expected], "{entry}");
+        }
+    }
+
+    #[test]
+    fn no_portable_rule_fails_because_of_an_unknown_value() {
+        for entry in [
+            json!({"database": {"backend": "sqlite", "name": "${X}"}}),
+            json!({"database": {"backend": "$X"}, "ssh": {"host": "b", "user": "ops", "password": "pw"}}),
+            json!({"database": {"port": "${X}", "ssl": "${X:?set it}", "readonly": "a${X}"}}),
+            json!({"database": {"query_timeout": "${X}", "max_query_timeout": 10}}),
+            json!({"database": {"query_timeout": 0, "max_query_timeout": "${X}"}}),
+            json!({"database": {"user": "${X:-${}"}}),
+            json!({"ssh": {"port": "${X}"}}),
+            json!({"ssh": {"host": "${X}", "user": "${X}", "password": "${X}"}}),
+            json!({"ssh": {"host": "${X}", "user": "${X}", "key": "${X}", "key_passphrase": "${X}",
+                "known_hosts": "${X}", "strict_host_key_checking": "${X}"}}),
+            json!({"privacy": {"mode": "${X}", "operator": "${X}", "key": "${X}", "categories": "${X}"}}),
+            json!({"privacy": {"categories": ["${X}", "${X}"]}}),
+            json!({"database": {"backend": "postgres", "name": "${X}"}, "privacy": {"rules": {
+                "emails": {"columns": ["users.email", "shop.public.users.email", "*.public.users.email"],
+                    "entity": "URL", "operator": "${X}"},
+            }}}),
+            json!({"database": {"backend": "${X}", "name": "shop"}, "privacy": {"rules": {
+                "emails": {"columns": ["users.email", "shop.users.email", "shop.a.users.email"], "entity": "URL"},
+            }}}),
+            json!({"privacy": {"rules": {
+                "emails": {"columns": ["${X}", "${X}"], "entity": "${X}"},
+            }}}),
+        ] {
+            assert_eq!(portable(&entry), [""; 0], "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_portable_check_takes_secrets_as_a_check_does() {
+        let secrets = |path: &str, secret: &str| BTreeMap::from([(path.to_owned(), SecretString::from(secret))]);
+        let entry = json!({"ssh": {"host": "bastion", "user": "ops"}});
+        Entries::check_portable("sales", &entry, &secrets("ssh.password", "${")).expect("a secret is not interpolated");
+        for (path, secret, expected) in [
+            ("privacy.key", "s3cret", "privacy.key must be at least 32 bytes"),
+            (
+                "database.host",
+                "s3cret",
+                "database.host: not a secret of a source; expected one of database.password, privacy.key, \
+                 ssh.password, ssh.key_passphrase",
+            ),
+        ] {
+            let problems = Entries::check_portable("sales", &json!({}), &secrets(path, secret)).expect_err("refused");
+            assert_eq!(texts(&problems), [expected]);
+        }
     }
 
     #[test]
