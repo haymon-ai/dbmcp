@@ -22,8 +22,6 @@ pub(crate) enum Phase {
 }
 
 impl Phase {
-    /// The phase as logged.
-    #[must_use]
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Starting => "starting",
@@ -34,8 +32,6 @@ impl Phase {
         }
     }
 
-    /// Whether tool calls are served.
-    #[must_use]
     pub(crate) const fn serves(self) -> bool {
         matches!(self, Self::Serving)
     }
@@ -67,15 +63,12 @@ impl Status {
         },
     };
 
-    /// Where the process is.
-    #[must_use]
     pub(crate) const fn phase(self) -> Phase {
         self.phase
     }
 
     /// Whether a reload runs or waits to retry; the running sources serve meanwhile.
     #[cfg(test)]
-    #[must_use]
     pub(crate) const fn reload_pending(self) -> bool {
         self.conditions.reload_pending
     }
@@ -83,14 +76,12 @@ impl Status {
     /// Whether the last read of the storage or [`Catalog`](crate::Catalog) failed, a source
     /// is broken, or an extension section is half applied.
     #[cfg(test)]
-    #[must_use]
     pub(crate) const fn degraded(self) -> bool {
         self.conditions.degraded
     }
 
     /// The deadline of a refused reload's next try; `None` unless one waits.
     #[cfg(test)]
-    #[must_use]
     pub(crate) const fn retry_at(self) -> Option<Instant> {
         self.conditions.retry_at
     }

@@ -277,7 +277,7 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     }
 }
 
-/// Where the process is; private, so its names may change. [`Phase`] is what `/readyz` answers.
+/// Where the process is; [`Phase`] is what `/readyz` answers.
 enum State {
     Starting(Starting),
     Live(Box<Live>),
@@ -1097,11 +1097,13 @@ mod tests {
         answer
     }
 
-    /// `/readyz` before and during an outage of an empty catalog.
-    async fn readiness() -> [bool; 2] {
-        use crate::follower::tests::Fake;
+    /// The source cannot open, but a catalog's sources open at their first call.
+    #[tokio::test]
+    async fn a_catalog_serves_before_its_sources_open_and_is_ready_while_it_can_be_read() {
+        use crate::follower::tests::{Fake, tunnelled};
 
-        let fake = Fake::new(Vec::new());
+        let unopenable = tunnelled("1", "one", "/missing/key".into(), dbmcp_testing::net::free_port());
+        let fake = Fake::new(vec![unopenable]);
         let port = dbmcp_testing::net::free_port();
         let mut options = dbmcp_config::LoadOptions::default();
         let yaml = format!("transport: http\nhttp:\n  port: {port}\n");
@@ -1128,37 +1130,8 @@ mod tests {
         .await
         .expect("answers in time");
         serving.abort();
-        ready
-    }
 
-    #[tokio::test]
-    async fn an_app_whose_catalog_is_empty_serves_and_is_ready_once_it_can_be_read() {
-        assert_eq!(readiness().await, [true, false]);
-    }
-
-    #[tokio::test]
-    async fn a_catalogs_source_is_set_up_at_its_first_call_so_one_that_cannot_be_does_not_fail_the_start() {
-        use crate::follower::tests::{Fake, tunnelled};
-
-        let unopenable = tunnelled("1", "one", "/missing/key".into(), dbmcp_testing::net::free_port());
-        let mut options = dbmcp_config::LoadOptions::default();
-        options.documents = vec![Document::new("dbmcp.yaml", "transport: http\nhttp:\n  port: 0\n")];
-        let mut app = crate::App::new("dbmcp", "0.0.0").catalog(Fake::new(vec![unopenable]));
-        let mut status = app.status.subscribe();
-        let serving = tokio::spawn(async move { super::run(&mut app, options).await });
-
-        let ended = tokio::time::timeout(Duration::from_secs(10), async {
-            let now = status
-                .wait_for(|now| now.phase().serves() || now.phase() == crate::phase::Phase::Failed)
-                .await
-                .expect("the app lives");
-            now.phase()
-        })
-        .await
-        .expect("answers in time");
-        serving.abort();
-
-        assert!(ended.serves(), "{ended:?}");
+        assert_eq!(ready, [true, false]);
     }
 
     #[tokio::test]

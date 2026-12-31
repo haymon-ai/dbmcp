@@ -105,11 +105,10 @@ impl App {
     /// environment is ignored with a warning. The catalog is followed even with `hotreload` off.
     /// Telemetry counts the start with the sources whose settings are valid.
     ///
-    /// Each source's tunnel and privacy are set up at its first call, so a bad key shows
-    /// only then. `/readyz` answers whether the last read of the catalog succeeded, even
-    /// with no sources.
+    /// A source's tunnel and privacy are set up at its first call, so a bad key shows only
+    /// then. `/readyz` answers whether the last read of the catalog succeeded.
     pub fn catalog(mut self, catalog: impl Catalog) -> Self {
-        self.catalog = Some(Attached(Arc::new(catalog), Setup::FirstCall));
+        self.catalog = Some(Attached(Arc::new(catalog)));
         self
     }
 
@@ -311,10 +310,6 @@ impl App {
             config: (),
             global: live.borrow().clone(),
             live: live.subscribe(),
-            #[cfg(test)]
-            reloads: reloads.subscribe(),
-            #[cfg(test)]
-            status: self.status.subscribe(),
             drafts: drafts.clone(),
             entries: loaded.entries.clone(),
             announcer: announcer.clone(),
@@ -339,9 +334,9 @@ impl App {
                 !loaded.broken.is_empty(),
             ),
             broken: loaded.broken,
-            feed: self.catalog.take().map(|Attached(catalog, setup)| Feed {
+            feed: self.catalog.take().map(|Attached(catalog)| Feed {
                 catalog,
-                setup,
+                setup: Setup::FirstCall,
                 entries: loaded.entries,
             }),
             tool_changes,
@@ -360,12 +355,12 @@ impl App {
     }
 }
 
-/// What [`App::catalog`] was given; `Debug` shows only the setup, as a [`Catalog`] need not have one.
-struct Attached(Arc<dyn Catalog>, Setup);
+/// What [`App::catalog`] was given; a [`Catalog`] need not implement `Debug`.
+struct Attached(Arc<dyn Catalog>);
 
 impl fmt::Debug for Attached {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Attached").field(&self.1).finish_non_exhaustive()
+        f.debug_tuple("Attached").finish_non_exhaustive()
     }
 }
 
@@ -403,7 +398,6 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::outcome::ReloadOutcome;
     use crate::phase::Phase;
     use crate::storage::BoxFuture;
 
@@ -523,10 +517,8 @@ mod tests {
         assert_eq!(status.borrow().phase(), Phase::Failed);
     }
 
-    type Senders = (watch::Sender<Arc<Config>>, watch::Sender<Option<ReloadOutcome>>);
-
-    fn prepare(app: &mut App, yaml: &str) -> Result<Senders, ErrorKind> {
-        start(app, yaml).map(|start| (start.live, start.reloads))
+    fn prepare(app: &mut App, yaml: &str) -> Result<watch::Sender<Arc<Config>>, ErrorKind> {
+        start(app, yaml).map(|start| start.live)
     }
 
     const SQLITE: &str = "database:\n  backend: sqlite\n  name: ':memory:'\n";
@@ -568,7 +560,7 @@ mod tests {
     fn a_storage_adds_its_documents_to_the_start_config() {
         let mut app = app().storage(stored("crm"));
 
-        let (live, _) = prepare(&mut app, "").expect("the start succeeds");
+        let live = prepare(&mut app, "").expect("the start succeeds");
 
         let ids: Vec<_> = live.borrow().sources.iter().map(|source| source.id.clone()).collect();
         assert_eq!(ids, ["crm"]);
@@ -709,33 +701,30 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_gets_the_live_config_the_status_and_how_each_reload_ended() {
+    fn an_extension_gets_the_live_config() {
         let listener = Listener::default();
         let kept = Arc::clone(&listener.0);
         let mut app = app().extension(listener);
 
-        let (live, reloads) = prepare(&mut app, "").expect("prepares");
+        let live = prepare(&mut app, "").expect("prepares");
 
         let init = kept.lock().expect("lock").take().expect("init ran");
         assert!(init.live.same_channel(&live.subscribe()));
-        assert!(init.reloads.same_channel(&reloads.subscribe()));
-        assert!(init.status.same_channel(&app.status.subscribe()));
-        assert_eq!(init.status.borrow().phase(), Phase::Starting);
     }
 
-    /// Set for the child that runs [`an_extension_sees_the_lifecycle_serve_then_stop`].
+    /// Set for the child that runs [`the_lifecycle_serves_then_stops_on_a_signal`].
     #[cfg(unix)]
     const LIFECYCLE_CHILD: &str = "DBMCP_APP_LIFECYCLE_CHILD";
 
     /// Only a signal stops a start cleanly, so the test runs again as a child that signals itself.
     #[cfg(unix)]
     #[test]
-    fn an_extension_sees_the_lifecycle_serve_then_stop() {
+    fn the_lifecycle_serves_then_stops_on_a_signal() {
         use std::process::Command;
         use std::time::Duration;
 
         if std::env::var_os(LIFECYCLE_CHILD).is_none() {
-            let output = dbmcp_testing::process::rerun("app::tests::an_extension_sees_the_lifecycle_serve_then_stop")
+            let output = dbmcp_testing::process::rerun("app::tests::the_lifecycle_serves_then_stops_on_a_signal")
                 .env(LIFECYCLE_CHILD, "1")
                 .env("DO_NOT_TRACK", "1")
                 .output()
@@ -743,21 +732,14 @@ mod tests {
             dbmcp_testing::process::assert_one_passed(&output);
             return;
         }
-        let listener = Listener::default();
-        let kept = Arc::clone(&listener.0);
-        let mut app = app().extension(listener);
+        let mut app = app();
+        let status = app.status.subscribe();
         let yaml = format!("transport: http\nhttp:\n  port: 0\n{SQLITE}");
         let mut options = LoadOptions::default();
         options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+        let mut serving = status.clone();
         let stop = async {
-            // The lifecycle borrows the app, so the receiver is reached through the extension only.
-            let mut status = loop {
-                if let Some(init) = kept.lock().expect("lock").as_ref() {
-                    break init.status.clone();
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            };
-            status
+            serving
                 .wait_for(|now| now.phase().serves())
                 .await
                 .expect("the app lives");
@@ -777,8 +759,7 @@ mod tests {
         });
 
         assert!(ended.is_ok(), "the start ends cleanly");
-        let init = kept.lock().expect("lock").take().expect("init ran");
-        assert_eq!(init.status.borrow().phase(), Phase::Stopped);
+        assert_eq!(status.borrow().phase(), Phase::Stopped);
     }
 
     #[test]

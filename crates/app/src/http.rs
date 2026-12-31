@@ -103,8 +103,9 @@ pub(crate) async fn serve(
 /// must pass [`require_bearer`] before it reaches the MCP service, unless an
 /// extension authenticates requests in its place. [`require_allowed_host`]
 /// gives the routes extensions add the Host/Origin check rmcp gives only
-/// `/mcp`. The [`probe`] routes sit outside both checks. CORS stays outermost so browser preflights, which never carry
-/// credentials, are answered without authentication.
+/// `/mcp`. The [`probe`] routes sit outside both checks. CORS stays outermost
+/// so browser preflights, which never carry credentials, are answered without
+/// authentication.
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,

@@ -94,11 +94,11 @@ pub struct Applied {
 /// When the tunnel and privacy of a source are set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Setup {
-    /// Before the server serves, which reports a bad key early.
+    /// Before the server serves, for config sources; reports a bad key early.
     ///
     /// The start fails if there are sources and none can be set up. Later ones are
     /// set up in the background and pinged once; a failure is only logged.
     Start,
-    /// At the source's first call; suits many sources.
+    /// At the source's first call, for a catalog's sources.
     FirstCall,
 }

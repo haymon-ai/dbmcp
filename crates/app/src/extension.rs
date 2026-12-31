@@ -27,12 +27,6 @@ pub struct ExtensionInit<T> {
     /// It can run ahead of the extension's own sections: an extension that keys
     /// its section by source id must refuse ids the section does not name.
     pub live: watch::Receiver<Arc<Config>>,
-    /// How each hotreload attempt ended; `None` before the first.
-    #[cfg(test)]
-    pub(crate) reloads: watch::Receiver<Option<crate::outcome::ReloadOutcome>>,
-    /// The lifecycle's phase and conditions; `starting` during `init`.
-    #[cfg(test)]
-    pub(crate) status: watch::Receiver<crate::phase::Status>,
     /// Checks a draft config before it is stored.
     pub drafts: Drafts,
     /// Checks one source entry, by the rules of a config file, before it is stored.
@@ -245,10 +239,6 @@ impl<T: Extension> Plugged for Plug<T> {
             config,
             global: init.global,
             live: init.live,
-            #[cfg(test)]
-            reloads: init.reloads,
-            #[cfg(test)]
-            status: init.status,
             drafts: init.drafts,
             entries: init.entries,
             announcer: init.announcer,
