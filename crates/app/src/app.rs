@@ -58,14 +58,14 @@ pub struct App {
 
     pub(crate) homepage: Option<&'static str>,
 
-    pub(crate) storage: Option<Box<dyn Storage>>,
+    storage: Option<Box<dyn Storage>>,
 
     catalog: Option<Attached>,
 
     pub(crate) readiness: Readiness,
 
     /// In plug-in order; empty once a start moved them into [`Start::extensions`].
-    pub(crate) extensions: Vec<Box<dyn Plugged>>,
+    extensions: Vec<Box<dyn Plugged>>,
 
     pub(crate) status: watch::Sender<Status>,
 }
