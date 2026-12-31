@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use dbmcp_env::{TemplateError, is_reference, variables};
+use dbmcp_env::{MAX_DEPTH, TemplateError, is_reference, substitute, variables};
 
 #[track_caller]
 fn names(template: &str) -> Vec<String> {
@@ -69,4 +69,29 @@ fn a_reference_is_one_variable_and_nothing_else() {
     ] {
         assert!(!is_reference(text), "{text}");
     }
+}
+
+#[test]
+fn a_long_line_of_references_is_read() {
+    assert_eq!(names(&"${A-x}".repeat(100_000)), ["A"]);
+    assert_eq!(names(&"${A-{x}}".repeat(100_000)), ["A"]);
+}
+
+#[test]
+fn a_nest_is_read_to_the_depth_limit() {
+    let nest = |levels: usize| "${A-".repeat(levels) + &"}".repeat(levels);
+    assert_eq!(names(&nest(MAX_DEPTH)), ["A"]);
+    assert_eq!(variables(&nest(MAX_DEPTH + 1)), Err(TemplateError::Invalid));
+    assert_eq!(variables(&nest(20_000)), Err(TemplateError::Invalid));
+}
+
+#[test]
+fn an_error_in_a_branch_substitute_skips_is_refused() {
+    let template = "${SECRET}${ALLOWED:-${}}";
+    let lookup = |name: &str| Some(name.to_lowercase());
+    assert_eq!(variables(template), Err(TemplateError::Invalid));
+    assert_eq!(
+        substitute(template, &lookup, &mut Vec::new()).as_deref(),
+        Ok("secretallowed")
+    );
 }
