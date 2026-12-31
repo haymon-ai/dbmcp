@@ -268,10 +268,15 @@ fn collect(error: &ValidationError<'_, '_>, root: &SpannedNode, file: &Path, err
             };
             let mut reason = reason(kind, &node.value);
             // `key:` reads as unset elsewhere, so name the form that sets it.
-            if let (ErrorKind::Type { want, .. }, Node::Null, Some(key)) = (kind, &node.value, keys.last())
+            if let (ErrorKind::Type { want, .. }, Node::Null, Some(token)) =
+                (kind, &node.value, error.instance_location.tokens.last())
                 && want.contains(Type::Object)
             {
-                reason = format!("{reason}; write `{key}: {{}}`");
+                let form = match token {
+                    InstanceToken::Prop(key) => format!("{key}: {{}}"),
+                    InstanceToken::Item(_) => "- {}".to_owned(),
+                };
+                reason = format!("{reason}; write `{form}`");
             }
             push(node.referenced, path, reason);
         }

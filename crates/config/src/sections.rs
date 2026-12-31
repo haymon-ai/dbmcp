@@ -316,6 +316,22 @@ mod tests {
 
     impl Configuration for Strict {}
 
+    #[expect(dead_code, reason = "only its derived schema is read")]
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Listed {
+        listed: Option<ListedSection>,
+    }
+
+    #[expect(dead_code, reason = "only its derived schema is read")]
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct ListedSection {
+        rules: Vec<AuthSection>,
+    }
+
+    impl Configuration for Listed {}
+
     /// A scratch directory holding the config files `files`, in list order.
     fn options(files: &[(&str, &str)]) -> (TempDir, LoadOptions) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -444,6 +460,18 @@ mod tests {
                 "{null:?}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn a_null_list_item_is_told_the_item_form() {
+        let (_dir, options) = options(&[("dbmcp.yaml", "listed:\n  rules:\n    -\n")]);
+        let error = load_with(&options, &[fragment::<Listed>()])
+            .expect_err("null is no mapping")
+            .to_string();
+        assert!(
+            error.contains("listed.rules.0: expected mapping, found null; write `- {}`"),
+            "{error}"
+        );
     }
 
     #[test]
