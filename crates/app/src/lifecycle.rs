@@ -7,8 +7,10 @@
 //!
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
-//! [`Failed`], answered once. A panicked live step leaves the step it began
-//! in, and what serves still drains and closes in order. A reload runs inside
+//! [`Failed`], answered once. Before the sources build, the first such failure
+//! starts again once on the storage's fallback, if it has one ([`Retry`]); if
+//! that fails too, the first failure is answered. A panicked live step leaves
+//! the step it began in, and what serves still drains and closes in order. A reload runs inside
 //! its step, raced against the stop signal and the transport's end, so neither
 //! waits for it; either drops it.
 #![warn(clippy::wildcard_enum_match_arm)]
@@ -83,14 +85,15 @@ type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
 ///
 /// Why it failed, already answered once on stderr and to a waiting stdio client.
 pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), ErrorKind> {
-    drive(app, State::Starting(Starting::Loading(Box::new(options)))).await
+    let loading = Starting::Loading(Box::new(options.clone()), None);
+    drive(app, State::Starting(loading), Retry::new(Some(options))).await
 }
 
 /// Like [`run`], from the build step.
 #[cfg(test)]
 async fn serve(app: &mut App, start: Start, seed: Seed) -> Result<(), ErrorKind> {
     let building = Starting::Building(Box::new(start), Box::new(seed), Contributions::default());
-    drive(app, State::Starting(building)).await
+    drive(app, State::Starting(building), Retry::new(None)).await
 }
 
 /// What the start load read for [`build`] alone; it never reaches the [`Reloader`].
@@ -240,7 +243,7 @@ async fn transport(
 }
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
-async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
+async fn drive(app: &mut App, mut state: State, mut retry: Retry) -> Result<(), ErrorKind> {
     loop {
         let (phase, conditions) = state.status();
         phase::publish(&app.status, phase, conditions);
@@ -249,14 +252,19 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
         state = match state {
             State::Starting(starting) => {
                 let reached = starting.stage();
-                AssertUnwindSafe(starting.advance(app))
+                let falls_back = starting.falls_back();
+                let advanced = AssertUnwindSafe(starting.advance(app))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
                         error!(step = from, "a lifecycle step panicked");
                         Err(ErrorKind::Panicked)
-                    })
-                    .unwrap_or_else(|error| State::Ended(End::failed(error, reached)))
+                    });
+                match advanced {
+                    Ok(next) => next,
+                    Err(error) if falls_back => retry.after(app, error, reached).await,
+                    Err(error) => State::Ended(End::failed(error, reached)),
+                }
             }
             State::Live(mut live) => match AssertUnwindSafe(live.step()).catch_unwind().await {
                 Ok(None) => State::Live(live),
@@ -289,7 +297,8 @@ enum State {
 /// No signal handler exists before [`Building`](Self::Building) installs the
 /// stop signal, so until then a signal takes the OS default.
 enum Starting {
-    Loading(Box<LoadOptions>),
+    /// With why the newest stored documents failed, once `options` hold the storage's fallback.
+    Loading(Box<LoadOptions>, Option<&'static str>),
     Initialising(Box<Initialise>),
     Building(Box<Start>, Box<Seed>, Contributions),
 }
@@ -367,7 +376,7 @@ impl State {
 impl Starting {
     const fn name(&self) -> &'static str {
         match self {
-            Self::Loading(_) => "loading",
+            Self::Loading(..) => "loading",
             Self::Initialising(_) => "initialising",
             Self::Building(..) => "building",
         }
@@ -375,15 +384,22 @@ impl Starting {
 
     fn stage(&self) -> Stage {
         match self {
-            Self::Loading(options) => Stage::loading(&options.environment),
+            Self::Loading(options, _) => Stage::loading(&options.environment),
             Self::Initialising(init) => Stage::Loaded(init.transport()),
             Self::Building(start, ..) => Stage::Building(start.live.borrow().clone()),
         }
     }
 
+    /// Whether a failure here may start again on the storage's fallback: not once the sources build.
+    const fn falls_back(&self) -> bool {
+        matches!(self, Self::Loading(..) | Self::Initialising(_))
+    }
+
     async fn advance(self, app: &mut App) -> Result<State, ErrorKind> {
         Ok(match self {
-            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options).await?))),
+            Self::Loading(options, left) => {
+                State::Starting(Self::Initialising(Box::new(app.load(*options, left).await?)))
+            }
             Self::Initialising(init) => {
                 let (start, seed, contributions) = app.initialise(*init).await?;
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
@@ -396,6 +412,52 @@ impl Starting {
                 Err(failed) => State::Ended(End::Failed(failed)),
             },
         })
+    }
+}
+
+/// One more start on the storage's fallback after the newest documents failed.
+struct Retry {
+    /// The start's options; `None` once the fallback was asked for, or for a start that never loads.
+    options: Option<LoadOptions>,
+    /// The newest documents' failure, answered if the fallback fails too.
+    first: Option<(ErrorKind, Stage)>,
+}
+
+impl Retry {
+    const fn new(options: Option<LoadOptions>) -> Self {
+        Self { options, first: None }
+    }
+
+    /// The state after a start step failed with `error` at `stage`.
+    async fn after(&mut self, app: &App, error: ErrorKind, stage: Stage) -> State {
+        if let Some((first, stage)) = self.first.take() {
+            warn!(left = left(&error), "the storage's fallback failed to start too");
+            return State::Ended(End::failed(first, stage));
+        }
+        let fallback = match self.options.take() {
+            Some(options) => app.fallback().await.map(|documents| (options, documents)),
+            None => None,
+        };
+        let Some((mut options, documents)) = fallback else {
+            return State::Ended(End::failed(error, stage));
+        };
+        options.documents = documents;
+        let left = left(&error);
+        self.first = Some((error, stage));
+        State::Starting(Starting::Loading(Box::new(options), Some(left)))
+    }
+}
+
+/// Why a start left the stored documents, as logged and settled: value-free.
+fn left(error: &ErrorKind) -> &'static str {
+    match error {
+        ErrorKind::Storage(_) => "storage",
+        ErrorKind::Refused { class: "extension", .. } => "extension",
+        ErrorKind::Panicked => "panicked",
+        ErrorKind::Config(_) | ErrorKind::Refused { .. } | ErrorKind::Source(_) | ErrorKind::Unserved { .. } => "load",
+        ErrorKind::Transport(_) | ErrorKind::Bind(_) | ErrorKind::Io(_) | ErrorKind::Task | ErrorKind::Catalog(_) => {
+            "start"
+        }
     }
 }
 
@@ -672,7 +734,7 @@ fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &Cancel
 #[cfg(test)]
 pub(crate) async fn watch(reloader: Reloader, stop: CancellationToken) {
     let mut app = App::new("dbmcp", "0.0.0");
-    drive(&mut app, State::Live(live(reloader, None, &stop)))
+    drive(&mut app, State::Live(live(reloader, None, &stop)), Retry::new(None))
         .await
         .expect("a stop ends cleanly");
 }
@@ -1355,6 +1417,239 @@ mod tests {
         assert!(dbmcp_testing::net::is_free(port), "the transport let go of its port");
     }
 
+    /// Loads `newest`, offers `older` as its fallback, and records each fallback call and settle.
+    #[derive(Debug)]
+    struct Fallback {
+        newest: Result<&'static str, &'static str>,
+        older: Option<&'static str>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        settled: Arc<Mutex<Vec<ReloadOutcome>>>,
+    }
+
+    impl Fallback {
+        fn new(newest: Result<&'static str, &'static str>, older: Option<&'static str>) -> Self {
+            Self {
+                newest,
+                older,
+                calls: Arc::default(),
+                settled: Arc::default(),
+            }
+        }
+
+        fn calls(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+            Arc::clone(&self.calls)
+        }
+
+        fn settled(&self) -> Arc<Mutex<Vec<ReloadOutcome>>> {
+            Arc::clone(&self.settled)
+        }
+    }
+
+    impl Storage for Fallback {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            let newest = self
+                .newest
+                .map(|text| vec![Document::new("stored.yaml", text)])
+                .map_err(str::to_owned);
+            Box::pin(async move { newest })
+        }
+
+        fn changed(&mut self) -> BoxFuture<'_, bool> {
+            Box::pin(std::future::pending())
+        }
+
+        fn settled(&self, outcome: &ReloadOutcome) {
+            self.settled.lock().expect("settled lock").push(outcome.clone());
+        }
+
+        fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let older = self.older.map(|text| vec![Document::new("stored.yaml", text)]);
+            Box::pin(async move { older })
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+    struct PickySections {
+        picky: Option<bool>,
+    }
+
+    impl dbmcp_config::Configuration for PickySections {}
+
+    /// Refuses its `init` while `picky` is `true`; counts its `init` calls.
+    #[derive(Debug, Default)]
+    struct Picky(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::Extension for Picky {
+        type Config = PickySections;
+
+        async fn init(&mut self, init: crate::ExtensionInit<PickySections>, _: &mut crate::Hub) -> Result<(), String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if init.config.picky == Some(true) {
+                return Err("picky: refused".to_owned());
+            }
+            Ok(())
+        }
+    }
+
+    /// Options for an in-memory SQLite source served over HTTP on `port`.
+    fn http_options(port: u16) -> dbmcp_config::LoadOptions {
+        let mut options = dbmcp_config::LoadOptions::default();
+        options.environment = [
+            ("DBMCP_TRANSPORT", "http".to_owned()),
+            ("DBMCP_HTTP_PORT", port.to_string()),
+            ("DBMCP_DB_BACKEND", "sqlite".to_owned()),
+            ("DBMCP_DB_NAME", ":memory:".to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value))
+        .into();
+        options
+    }
+
+    /// Runs `app` until the storage's first load settled; returns how it settled.
+    async fn settles(mut app: crate::App, settled: &Arc<Mutex<Vec<ReloadOutcome>>>) -> Vec<ReloadOutcome> {
+        let serving =
+            tokio::spawn(async move { super::run(&mut app, http_options(dbmcp_testing::net::free_port())).await });
+        for _ in 0..250 {
+            if !settled.lock().expect("settled lock").is_empty() || serving.is_finished() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!serving.is_finished(), "the start serves: {:?}", serving.await);
+        serving.abort();
+        settled.lock().expect("settled lock").clone()
+    }
+
+    fn left(kind: &'static str) -> ReloadOutcome {
+        ReloadOutcome::Refused {
+            kind,
+            pending_restart: Vec::new(),
+        }
+    }
+
+    const VALID: &str = "log_level: warn\n";
+
+    #[tokio::test]
+    async fn a_newest_config_that_fails_to_load_starts_on_the_fallback() {
+        let storage = Fallback::new(Ok("database: [\n"), Some(VALID));
+        let (calls, settled) = (storage.calls(), storage.settled());
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        assert_eq!(outcomes, [left("load")], "the fallback is not taken for the newest");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_storage_load_starts_on_the_fallback() {
+        let storage = Fallback::new(Err("store unreachable"), Some(VALID));
+        let settled = storage.settled();
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        assert_eq!(outcomes, [left("storage")]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_init_starts_every_extension_again_on_the_fallback() {
+        let storage = Fallback::new(Ok("picky: true\n"), Some("picky: false\n"));
+        let settled = storage.settled();
+        let (first, picky) = (Witness::default(), Picky::default());
+        let (first_inits, picky_inits) = (Arc::clone(&first.0), Arc::clone(&picky.0));
+        let app = crate::App::new("dbmcp", "0.0.0")
+            .storage(storage)
+            .extension(first)
+            .extension(picky);
+
+        let outcomes = settles(app, &settled).await;
+
+        assert_eq!(outcomes, [left("extension")]);
+        assert_eq!(first_inits.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert_eq!(picky_inits.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+
+    /// A second extension type that only counts its `init` calls.
+    #[derive(Debug, Default)]
+    struct Witness(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl crate::Extension for Witness {
+        type Config = ();
+
+        async fn init(&mut self, _: crate::ExtensionInit<()>, _: &mut crate::Hub) -> Result<(), String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_newest_config_that_serves_settles_as_applied_without_the_fallback() {
+        let storage = Fallback::new(Ok(VALID), Some(VALID));
+        let (calls, settled) = (storage.calls(), storage.settled());
+
+        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
+
+        let applied = ReloadOutcome::Applied {
+            pending_restart: Vec::new(),
+            broken: Vec::new(),
+        };
+        assert_eq!(outcomes, [applied]);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    /// Runs `app` until its start fails.
+    async fn fails(mut app: crate::App, options: dbmcp_config::LoadOptions) -> crate::error::ErrorKind {
+        tokio::time::timeout(Duration::from_secs(10), super::run(&mut app, options))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails")
+    }
+
+    #[tokio::test]
+    async fn a_start_without_a_fallback_fails_with_the_newest_failure() {
+        let storage = Fallback::new(Err("store unreachable"), None);
+        let calls = storage.calls();
+
+        let error = fails(crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(0)).await;
+
+        assert!(matches!(&error, crate::error::ErrorKind::Storage(_)), "{error:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failing_fallback_fails_the_start_with_the_first_failure() {
+        let storage = Fallback::new(Err("store unreachable"), Some("database: [\n"));
+        let (calls, settled) = (storage.calls(), storage.settled());
+        let mut app = crate::App::new("dbmcp", "0.0.0").storage(storage);
+        let status = app.status.subscribe();
+
+        let error = tokio::time::timeout(Duration::from_secs(10), super::run(&mut app, http_options(0)))
+            .await
+            .expect("fails before serving")
+            .expect_err("the start fails");
+
+        assert!(
+            matches!(&error, crate::error::ErrorKind::Storage(reason) if reason == "store unreachable"),
+            "{error:?}"
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(settled.lock().expect("settled lock").is_empty());
+        assert_eq!(status.borrow().phase(), crate::phase::Phase::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_failed_bind_does_not_ask_for_the_fallback() {
+        let taken = std::net::TcpListener::bind((dbmcp_types::http::Config::DEFAULT_HOST, 0)).expect("a free port");
+        let port = taken.local_addr().expect("bound").port();
+        let storage = Fallback::new(Ok(VALID), Some(VALID));
+        let calls = storage.calls();
+
+        let error = fails(crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(port)).await;
+
+        assert!(matches!(&error, crate::error::ErrorKind::Bind(_)), "{error:?}");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
     /// An in-memory SQLite source behind [`no_credentials`].
     fn unreachable(id: &str) -> dbmcp_types::Source {
         configured(id, sqlite_memory(), None, Some(no_credentials()))
@@ -1448,7 +1743,7 @@ mod tests {
         use tokio_util::sync::CancellationToken;
         use tower::ServiceExt as _;
 
-        use super::super::{End, Live, Served, State, Step, drive};
+        use super::super::{End, Live, Retry, Served, State, Step, drive};
         use super::{http_start, no_credentials, sqlite};
         use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
@@ -1750,9 +2045,12 @@ mod tests {
 
         async fn drive_to_end(live: Box<Live>) -> Result<(), ErrorKind> {
             let mut app = crate::App::new("dbmcp", "0.0.0");
-            tokio::time::timeout(Duration::from_secs(20), drive(&mut app, State::Live(live)))
-                .await
-                .expect("the loop ends")
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                drive(&mut app, State::Live(live), Retry::new(None)),
+            )
+            .await
+            .expect("the loop ends")
         }
 
         #[tokio::test(start_paused = true)]
@@ -2096,7 +2394,7 @@ mod tests {
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
             let state = State::Live(super::super::live(reloader, None, &stop));
-            let running = tokio::spawn(async move { drive(&mut app, state).await });
+            let running = tokio::spawn(async move { drive(&mut app, state, Retry::new(None)).await });
 
             tokio::time::timeout(Duration::from_secs(5), loading.notified())
                 .await
@@ -2164,9 +2462,12 @@ mod tests {
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
 
-            let ended = tokio::time::timeout(Duration::from_secs(10), drive(&mut app, State::Live(live)))
-                .await
-                .expect("the loop ends once the reload panicked");
+            let ended = tokio::time::timeout(
+                Duration::from_secs(10),
+                drive(&mut app, State::Live(live), Retry::new(None)),
+            )
+            .await
+            .expect("the loop ends once the reload panicked");
 
             assert!(
                 applied.load(Ordering::SeqCst),
@@ -2188,7 +2489,7 @@ mod tests {
                 let (live, _stop) = live(Some(transport)).await;
                 let mut app = crate::App::new("dbmcp", "0.0.0");
                 let mut seen = app.status.subscribe();
-                let running = tokio::spawn(async move { drive(&mut app, State::Live(live)).await });
+                let running = tokio::spawn(async move { drive(&mut app, State::Live(live), Retry::new(None)).await });
 
                 seen.wait_for(|status| status.phase().serves()).await.expect("serves");
                 end.send(result).expect("the transport waits");
@@ -2268,7 +2569,7 @@ mod tests {
                         database:\n  backend: sqlite\n  name: ':memory:'\n";
             let mut options = LoadOptions::default();
             options.documents = vec![Document::new("dbmcp.yaml", yaml)];
-            let init = app.load(options).await.expect("the config loads");
+            let init = app.load(options, None).await.expect("the config loads");
             let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
             let Ok(serving) = build(&app, start, seed, contributions).await else {
                 panic!("the build fails");

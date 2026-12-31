@@ -247,10 +247,26 @@ impl App {
         }
     }
 
+    /// The storage's fallback documents; `None` without a storage or a fallback.
+    ///
+    /// A panic in it counts as `None`; its payload may quote values, so it is dropped unread.
+    pub(crate) async fn fallback(&self) -> Option<Vec<Document>> {
+        let storage = self.storage.as_ref()?;
+        AssertUnwindSafe(storage.fallback()).catch_unwind().await.ok().flatten()
+    }
+
     /// Loads the storage and the config, then starts tracing.
-    pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
+    ///
+    /// `left`: why the newest stored documents failed; the storage's fallback is then in `options`.
+    pub(crate) async fn load(
+        &mut self,
+        mut options: LoadOptions,
+        left: Option<&'static str>,
+    ) -> Result<Initialise, ErrorKind> {
         options.catalog = self.catalog.is_some();
-        if let Some(storage) = &self.storage {
+        if left.is_none()
+            && let Some(storage) = &self.storage
+        {
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
         let documents = std::mem::take(&mut options.documents);
@@ -263,6 +279,12 @@ impl App {
             Err(error) => (LogLevel::default(), &error.warnings),
         };
         logging::init(log_level);
+        if let Some(left) = left {
+            warn!(
+                left,
+                "the newest stored config failed to start; starting with the storage's fallback"
+            );
+        }
         for warning in warnings {
             warn!("{warning}");
         }
@@ -275,6 +297,7 @@ impl App {
             loaded,
             sections,
             watched,
+            left,
         })
     }
 
@@ -287,6 +310,7 @@ impl App {
             loaded,
             sections,
             watched,
+            left,
         } = init;
         let (loaded, sections) = drafts.judge(loaded, sections).await?;
         let warnings = loaded.warnings;
@@ -349,7 +373,7 @@ impl App {
             sections,
             extensions: std::mem::take(&mut self.extensions),
             watched,
-            stored: Stored::new(self.storage.take(), documents),
+            stored: Stored::new(self.storage.take(), documents).fell_back(left),
         };
         Ok((start, seed, contributions))
     }
@@ -371,6 +395,7 @@ pub(crate) struct Initialise {
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
+    left: Option<&'static str>,
 }
 
 impl Initialise {
@@ -540,7 +565,7 @@ mod tests {
     }
 
     async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Seed), ErrorKind> {
-        let init = app.load(options).await?;
+        let init = app.load(options, None).await?;
         let (start, seed, _) = app.initialise(init).await?;
         Ok((start, seed))
     }

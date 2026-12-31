@@ -218,12 +218,9 @@ impl Reloader {
         self.start.stored.degraded() || !self.broken.is_empty() || self.fleet.degraded()
     }
 
-    /// Tells the storage that its first load serves.
+    /// Tells the storage how the start ended.
     pub(crate) fn started(&mut self) {
-        self.start.stored.settled(&ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: self.fleet.broken(),
-        });
+        self.start.stored.started(self.fleet.broken());
     }
 
     #[cfg(test)]
