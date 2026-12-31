@@ -116,6 +116,7 @@ impl Source for SqliteSource {
 #[cfg(test)]
 mod tests {
     use dbmcp_policy::{EnforceError, Process};
+    use dbmcp_source::types::WriteRequest;
     use dbmcp_sql::SqlError;
     use dbmcp_types::privacy;
 
@@ -201,5 +202,74 @@ mod tests {
             ToolError::Statement(EnforceError::Sql(SqlError::ReadonlyViolation)),
             "{error}"
         );
+    }
+
+    /// Text before `ATTACH` that a tokenizer and `SQLite` could split differently.
+    const BEFORE: [&str; 19] = [
+        "",
+        ";",
+        "SELECT 1;",
+        "SELECT ';';",
+        "SELECT 1 /* /* */;",
+        "SELECT $$;",
+        "SELECT $a$;",
+        "SELECT [a]];",
+        "SELECT `a``;",
+        "SELECT N'a';",
+        "SELECT 1 --\r;",
+        "SELECT 1 -- ;\n",
+        "SELECT 1 /*",
+        "SELECT '",
+        "SELECT $a(');",
+        "SELECT @a(\");",
+        "SELECT :a(');",
+        "SELECT #a(');",
+        "SELECT $x::a(');",
+    ];
+
+    /// Text `SQLite`, sqlx or a tokenizer could read as space.
+    const GAPS: [&str; 15] = [
+        "", " ", "\t", "\n", "\r", "\x0b", "\x0c", "\u{85}", "\u{a0}", "\u{2028}", "\u{3000}", "\u{feff}", "/**/",
+        "--\n", "/*! */",
+    ];
+
+    #[tokio::test]
+    async fn write_never_attaches_a_database() {
+        let source = source(false);
+        let mut refused = 0;
+        for before in BEFORE {
+            for (first, second) in GAPS
+                .iter()
+                .flat_map(|first| GAPS.iter().map(move |second| (first, second)))
+            {
+                for attach in [
+                    "ATTACH ':memory:' AS other",
+                    "attach ':memory:' as other",
+                    "ATTACH ':memory:' AS other;--'",
+                    "ATTACH ':memory:' AS other;--\"",
+                ] {
+                    let query = format!("{before}{first}{second}{attach}");
+                    let result = source.write(WriteRequest { query: query.clone() }).await;
+                    refused += usize::from(matches!(
+                        result,
+                        Err(ToolError::Statement(EnforceError::Sql(
+                            SqlError::AttachBlocked | SqlError::UnreadableCharacter
+                        )))
+                    ));
+                    let mut window = window();
+                    let schemas = source
+                        .execute(
+                            "SELECT name FROM pragma_database_list",
+                            Access::Read,
+                            source.config.query_timeout,
+                            &mut window,
+                        )
+                        .await
+                        .expect("schemas list");
+                    assert_eq!(schemas.rows, [serde_json::json!({ "name": "main" })], "{query:?}");
+                }
+            }
+        }
+        assert!(refused > 1000, "only {refused} statements reached the ATTACH check");
     }
 }

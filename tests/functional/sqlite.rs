@@ -170,6 +170,53 @@ async fn read_refuses_unsafe_sql() {
 }
 
 #[tokio::test]
+async fn write_refuses_attach_and_detach() {
+    let source = source(false);
+    for (sql, expected) in [
+        ("ATTACH DATABASE ':memory:' AS other", SqlError::AttachBlocked),
+        (
+            "UPDATE users SET name = name WHERE 0; ATTACH ':memory:' AS other",
+            SqlError::AttachBlocked,
+        ),
+        ("DETACH DATABASE main", SqlError::AttachBlocked),
+        ("\u{feff}ATTACH ':memory:' AS other", SqlError::UnreadableCharacter),
+        ("SELECT $a(');ATTACH ':memory:' AS o;--'", SqlError::UnreadableCharacter),
+        (
+            "SELECT @a(\");ATTACH ':memory:' AS p;--\"",
+            SqlError::UnreadableCharacter,
+        ),
+    ] {
+        let err = try_write(&source, sql).await.expect_err(sql);
+        assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
+    }
+    let schemas = try_read(&source, "PRAGMA database_list").await.expect("list runs").rows;
+    assert_eq!(schemas.len(), 1, "{schemas:?}");
+}
+
+#[tokio::test]
+async fn read_and_explain_refuse_tcl_variables() {
+    let source = source(true);
+    let sql = "SELECT $x::a(');ATTACH \":memory:\" AS o;--')";
+    let err = try_read(&source, sql).await.expect_err("read refuses");
+    assert_eq!(err.to_string(), SqlError::UnreadableCharacter.to_string());
+    let err = try_explain(&source, sql).await.expect_err("explain refuses");
+    assert_eq!(err.to_string(), SqlError::UnreadableCharacter.to_string());
+    let schemas = try_read(&source, "PRAGMA database_list").await.expect("list runs").rows;
+    assert_eq!(schemas.len(), 1, "{schemas:?}");
+}
+
+#[tokio::test]
+async fn write_refuses_vacuum_into() {
+    let source = source(false);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("copy.db");
+    let sql = format!("VACUUM INTO '{}'", path.display());
+    let err = try_write(&source, &sql).await.expect_err("write refuses");
+    assert_eq!(err.to_string(), SqlError::VacuumIntoBlocked.to_string());
+    assert!(!path.exists(), "{path:?}");
+}
+
+#[tokio::test]
 async fn read_runs_pragma_reads() {
     let source = source(false);
     let read = |query: &'static str| try_read(&source, query);
