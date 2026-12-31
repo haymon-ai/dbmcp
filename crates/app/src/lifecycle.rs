@@ -1220,15 +1220,25 @@ mod tests {
 
     #[tokio::test]
     async fn a_panic_as_the_first_load_settles_stops_what_listens() {
-        let port = dbmcp_testing::net::free_port();
-        let start = http_start_on(port, vec![sqlite("default")], Some(Box::new(PanickingSettle)));
-        let mut app = crate::App::new("dbmcp", "0.0.0");
+        use crate::error::ErrorKind;
 
-        let ended = tokio::time::timeout(Duration::from_secs(10), super::serve(&mut app, start, Seed::for_test()))
-            .await
-            .expect("serving ends once the storage panicked");
+        // Another process can take the port before the build binds it: try a fresh one.
+        let mut attempts = 3;
+        let (port, ended) = loop {
+            let port = dbmcp_testing::net::free_port();
+            let start = http_start_on(port, vec![sqlite("default")], Some(Box::new(PanickingSettle)));
+            let mut app = crate::App::new("dbmcp", "0.0.0");
+            let serving = super::serve(&mut app, start, Seed::for_test());
+            let ended = tokio::time::timeout(Duration::from_secs(10), serving)
+                .await
+                .expect("serving ends once the storage panicked");
+            attempts -= 1;
+            if attempts == 0 || !matches!(ended, Err(ErrorKind::Bind(_))) {
+                break (port, ended);
+            }
+        };
 
-        assert!(matches!(ended, Err(crate::error::ErrorKind::Panicked)), "{ended:?}");
+        assert!(matches!(ended, Err(ErrorKind::Panicked)), "{ended:?}");
         assert!(dbmcp_testing::net::is_free(port), "the transport let go of its port");
     }
 
