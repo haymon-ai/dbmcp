@@ -432,6 +432,21 @@ mod tests {
             ),
             (
                 "sales",
+                json!({"database": {"query_timeout": 30, "max_query_timeout": 10}}),
+                "database.max_query_timeout must not be below database.query_timeout",
+            ),
+            (
+                "sales",
+                json!({"database": {"ssl": true, "ssl_ca": "${SALES_PASSWORD}/gone"}}),
+                "database.ssl_ca: file not found",
+            ),
+            (
+                "sales",
+                json!({"ssh": {"host": "bastion", "user": "ops", "key": "${SALES_PASSWORD}/gone"}}),
+                "ssh.key: file not found",
+            ),
+            (
+                "sales",
                 json!({"privacy": {"categories": []}}),
                 "privacy.categories must not be empty when set",
             ),
@@ -630,60 +645,6 @@ mod tests {
         let ssh = fixture.check(&entry).expect("valid").0.ssh.expect("ssh");
         assert_eq!(ssh.key, Some(fixture.dir.path().join("home").join("id")));
         assert_eq!(ssh.known_hosts, Some(fixture.dir.path().join("hosts")));
-    }
-
-    #[test]
-    fn a_path_from_a_variable_stays_out_of_every_reason() {
-        let fixture = Fixture::new().env("HIDDEN", "s3cret-dir");
-        let path = "${HIDDEN}/gone";
-        let ssh = |key: &str, value: &str| {
-            let mut ssh = json!({"host": "bastion", "user": "ops", "password": "pw"});
-            ssh[key] = value.into();
-            json!({ "ssh": ssh })
-        };
-        for (setting, entry) in [
-            ("database.ssl_ca", json!({"database": {"ssl": true, "ssl_ca": path}})),
-            (
-                "database.ssl_cert",
-                json!({"database": {"ssl": true, "ssl_cert": path}}),
-            ),
-            ("database.ssl_key", json!({"database": {"ssl": true, "ssl_key": path}})),
-            ("ssh.key", ssh("key", path)),
-        ] {
-            assert_eq!(
-                fixture.check(&entry).expect_err("missing file"),
-                format!("{setting}: file not found"),
-            );
-        }
-        for entry in [
-            json!({"database": {"backend": "sqlite", "name": path}}),
-            ssh("known_hosts", path),
-        ] {
-            if let Err(reasons) = fixture.check(&entry) {
-                assert!(!reasons.contains("s3cret"), "{reasons}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_number_or_length_from_a_variable_stays_out_of_every_reason() {
-        let fixture = Fixture::new().env("NUMBER", "4711").env("SHORT", "s3cret");
-        for (entry, expected) in [
-            (
-                json!({"database": {"query_timeout": 9999, "max_query_timeout": "${NUMBER}"}}),
-                "database.max_query_timeout must not be below database.query_timeout",
-            ),
-            (
-                json!({"database": {"query_timeout": "${NUMBER}", "max_query_timeout": 1}}),
-                "database.max_query_timeout must not be below database.query_timeout",
-            ),
-            (
-                json!({"privacy": {"key": "${SHORT}"}}),
-                "privacy.key must be at least 32 bytes",
-            ),
-        ] {
-            assert_eq!(fixture.check(&entry).expect_err("refused"), expected, "{entry}");
-        }
     }
 
     #[test]

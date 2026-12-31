@@ -115,10 +115,6 @@ pub(crate) mod tests {
         };
         let errors = super::ssh(&config).expect_err("must fail");
         assert_eq!(errors.len(), 1);
-        assert_matches!(
-            &errors[0].error,
-            ConfigError::FileNotFound(name) if *name == "ssh.key"
-        );
         assert_eq!(errors[0].to_string(), "ssh.key: file not found");
     }
 

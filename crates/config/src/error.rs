@@ -13,6 +13,8 @@ use crate::source::Source;
 use dbmcp_types::{Transport, database};
 
 /// Each message names the setting by its dotted YAML key path.
+///
+/// A source's message quotes no free-form value: it may come from a variable.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("database.name (file path) is required for sqlite")]
@@ -21,7 +23,6 @@ pub enum ConfigError {
     #[error("database.max_query_timeout requires database.query_timeout to be set above 0")]
     MaxQueryTimeoutWithoutTimeout,
 
-    /// Names only the settings: a timeout can be the value of a variable.
     #[error("database.max_query_timeout must not be below database.query_timeout")]
     MaxQueryTimeoutBelowTimeout,
 
@@ -30,7 +31,6 @@ pub enum ConfigError {
     )]
     HostOverridden,
 
-    /// Names only the setting: the path can hold the value of a variable.
     #[error("{0}: file not found")]
     FileNotFound(&'static str),
 
@@ -58,7 +58,6 @@ pub enum ConfigError {
     #[error("privacy.key must not be empty when set")]
     EmptyPrivacyKey,
 
-    /// Leaves out the length found, which would tell something about the secret.
     #[error("privacy.key must be at least 32 bytes")]
     PrivacyKeyTooShort,
 
