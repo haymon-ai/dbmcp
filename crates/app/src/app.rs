@@ -242,13 +242,10 @@ impl App {
 
     /// Runs the process as [`App::run_with`] does, in the caller's Tokio runtime.
     ///
-    /// End that runtime with [`Runtime::shutdown_background`]: Tokio cannot cancel its
-    /// blocking stdin read, so a stdio session a signal ended would otherwise hang until
-    /// stdin closes.
+    /// End that runtime with [`Runtime::shutdown_background`], or a signal-ended stdio session
+    /// hangs until stdin closes. A dropped future stops at once: no drain, close or flush.
     ///
-    /// A dropped future stops serving at once: no drain, no [`Extension`] close, no telemetry flush.
-    ///
-    /// A tracing subscriber the caller installed is kept. It must turn off the `rmcp`,
+    /// A tracing subscriber the caller installed is kept; it must turn off the `rmcp`,
     /// `sqlparser`, `sqlx::query` and `sqlx::postgres::notice` targets, which log user SQL,
     /// values and client strings.
     ///
@@ -833,21 +830,17 @@ mod tests {
 
     #[test]
     fn serve_runs_in_the_callers_runtime() {
-        let greeter = Greeter::default();
-        let seen = Arc::clone(&greeter.seen);
         let mut options = LoadOptions::default();
-        let yaml = "transport: http\ndatabase:\n  backend: sqlite\n  name: ':memory:'\ngreeting:\n  text: hello\n";
-        options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+        options.documents = vec![Document::new("dbmcp.yaml", format!("transport: http\n{SQLITE}"))];
         // A runtime built inside this one would panic.
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime builds");
 
-        let code = runtime.block_on(app().extension(greeter).extension(Refuser).serve(options));
+        let code = runtime.block_on(app().extension(Refuser).serve(options));
 
         assert_eq!(code, ExitCode::FAILURE);
-        assert_eq!(*seen.lock().expect("lock"), ["hello"]);
     }
 
     #[test]

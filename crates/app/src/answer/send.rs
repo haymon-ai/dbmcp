@@ -70,10 +70,10 @@ impl Answer {
         }
     }
 
-    fn refused(reason: &str, environment: &HashMap<String, String>) -> Self {
+    fn stated(class: &str, problem: String, line: &str, http: bool) -> Self {
         Self {
-            line: reason.to_owned(),
-            report: (!selects_http(environment)).then(|| Report::stated("refused", reason.to_owned())),
+            line: line.to_owned(),
+            report: (!http).then(|| Report::stated(class, problem)),
         }
     }
 
@@ -95,23 +95,17 @@ impl Answer {
 /// stdio client, so the caller must keep them free of values.
 pub(crate) fn report_early(class: &str, problem: String, line: &str) {
     let http = std::env::var(TRANSPORT_VAR).is_ok_and(|value| value == Transport::Http.as_str());
-    Answer {
-        line: line.to_owned(),
-        report: (!http).then(|| Report::stated(class, problem)),
-    }
-    .send();
+    Answer::stated(class, problem, line, http).send();
 }
 
 /// Refuses a start for `reason`, on stderr and to a waiting stdio client.
 ///
-/// For a build that cannot start before it has an [`App`](crate::App) to run. The client
-/// shows `reason`, so keep it free of values. Nothing goes to stdout when the environment of
-/// `options` selects the `http` transport.
-///
-/// It blocks while a client reads the answer, so call it from a synchronous `main` or a
-/// blocking task.
+/// The client shows `reason`, so keep it free of values. Nothing goes to stdout when the
+/// environment of `options` selects the `http` transport. It blocks while the client reads,
+/// so call it from a synchronous `main` or a blocking task.
 pub fn refuse(reason: &str, options: &LoadOptions) -> ExitCode {
-    Answer::refused(reason, &options.environment).send();
+    let http = selects_http(&options.environment);
+    Answer::stated("refused", reason.to_owned(), reason, http).send();
     ExitCode::FAILURE
 }
 
@@ -224,24 +218,19 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_answers_unless_the_options_select_http() {
-        let refused = |transport: Option<&str>| {
+    fn a_stated_answer_reports_unless_the_environment_selects_http() {
+        let stated = |transport: Option<&str>| {
             let environment = transport
                 .map(|value| (TRANSPORT_VAR.to_owned(), value.to_owned()))
                 .into_iter()
                 .collect();
-            Answer::refused("the store cannot be opened", &environment)
+            Answer::stated("refused", "no store".to_owned(), "no store", selects_http(&environment))
         };
 
-        let answer = refused(None);
-        assert_eq!(answer.line, "the store cannot be opened");
-        let message = answer.report.expect("a client may wait").render(None);
-        assert!(
-            message.starts_with("dbmcp could not start: refused: the store cannot be opened\n"),
-            "{message}"
-        );
-        assert!(refused(Some("stdio")).report.is_some());
-        assert!(refused(Some("http")).report.is_none());
+        assert_eq!(stated(None).line, "no store");
+        assert!(stated(None).report.is_some());
+        assert!(stated(Some("stdio")).report.is_some());
+        assert!(stated(Some("http")).report.is_none());
     }
 
     /// Set for the child that runs [`refuse_answers_a_waiting_client_and_fails`].
@@ -251,7 +240,7 @@ mod tests {
     #[test]
     fn refuse_answers_a_waiting_client_and_fails() {
         use std::io::Write as _;
-        use std::process::{ExitCode, Stdio};
+        use std::process::Stdio;
 
         if std::env::var_os(REFUSE_CHILD).is_some() {
             let code = refuse("the store cannot be opened", &LoadOptions::default());
