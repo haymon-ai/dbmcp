@@ -57,7 +57,7 @@ pub struct App {
 
     pub(crate) storage: Option<Box<dyn Storage>>,
 
-    /// The storage's revision, read before the newest documents loaded; kept for a start on the fallback.
+    /// Read before the storage's first load; a start on the fallback keeps it.
     revision: Option<i64>,
 
     catalog: Option<Attached>,
@@ -276,7 +276,7 @@ impl App {
         if left.is_none()
             && let Some(storage) = &self.storage
         {
-            // Read first, so a change made during the load is seen at the next poll.
+            // Before the load, so a change during it is seen at the next poll.
             self.revision = storage.revision().await.ok();
             options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
         }
@@ -707,10 +707,6 @@ mod tests {
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { Err("store unreachable".to_owned()) })
         }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     /// Records the order of its `revision` and `load` calls.
@@ -726,10 +722,6 @@ mod tests {
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             self.0.lock().expect("calls lock").push("revision");
             Box::pin(async { Ok(1) })
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
         }
     }
 

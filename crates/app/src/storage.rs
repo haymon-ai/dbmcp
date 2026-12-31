@@ -17,7 +17,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 ///
 /// The app loads it once before the first config load and again after each new
 /// [`Storage::revision`]; its documents are read after the config files, as
-/// `stored_dir/<name>`. The revision is read before each load, so a change made
+/// `stored_dir/<name>`. The revision is read before each load, so a change
 /// during a load is seen at the next poll.
 pub trait Storage: Debug + Send + Sync + 'static {
     /// Reads the stored YAML.
@@ -30,21 +30,22 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// The stored YAML's version; asked every two seconds, so it must be cheap.
     ///
     /// Compared for equality only: any other value, a smaller one too, loads the
-    /// YAML again. A value that never changes never reloads. The app drops the
-    /// future at each file check, so a read that takes two seconds or more
-    /// never finishes and the change is never seen.
+    /// YAML again. The app drops the future at each file check, so a read of two
+    /// seconds or more never finishes.
     ///
     /// # Errors
     ///
-    /// A value-free reason, logged once; the running config keeps serving and the
-    /// next poll asks again. A failure at the start makes the first read a change.
+    /// A value-free reason, logged once; the running config keeps serving. A
+    /// failure at the start makes the first read a change.
     fn revision(&self) -> BoxFuture<'_, Result<i64, String>>;
 
     /// Resolves when a new revision can be read, so it applies at once. Cancel-safe.
     ///
-    /// Without such a signal, return [`pending`](std::future::pending). A wake
-    /// that brings no new revision is not trusted again before the next poll.
-    fn woken(&self) -> BoxFuture<'_, ()>;
+    /// A wake that brings no new revision is not trusted again before the next
+    /// poll. The default never resolves.
+    fn woken(&self) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::pending())
+    }
 
     /// How the config from the last [`Storage::load`] ended: at the start once
     /// the transport listens, then after each reload from a new load until one applies.
@@ -74,11 +75,9 @@ pub(crate) struct Stored {
     documents: Vec<Document>,
     /// The revision last seen; `None` until one is read.
     revision: Option<i64>,
-    /// When the revision is read next without a wake.
     poll_at: Instant,
-    /// Whether to wait for [`Storage::woken`]; cleared by a wake that brought nothing.
+    /// Cleared by a wake that brought nothing, until the next poll.
     wakes: bool,
-    /// The last revision read failed.
     unreadable: bool,
     load: Load,
     /// The last load has not applied yet.
@@ -133,20 +132,16 @@ impl Stored {
 
     /// Resolves at a new revision; never without a storage.
     ///
-    /// Cancel-safe: the poll time and the revision seen are kept in `self`, so a
-    /// drop loses at most one wake or one read.
+    /// Cancel-safe: a drop loses at most one wake or one read.
     pub(crate) async fn changed(&mut self) {
         let Some(storage) = &self.storage else {
             return std::future::pending().await;
         };
         loop {
-            let wakes = self.wakes;
-            let woken = async {
-                if wakes {
-                    storage.woken().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
+            let woken = if self.wakes {
+                storage.woken()
+            } else {
+                Box::pin(std::future::pending())
             };
             let woke = tokio::time::timeout_at(self.poll_at, woken).await.is_ok();
             let read = storage.revision().await;
@@ -251,18 +246,14 @@ pub(crate) mod tests {
             let revision = digest(Some(&self.borrow()));
             Box::pin(async move { Ok(revision) })
         }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     /// Answers `revision` from `now`, counting its reads; `wake` resolves `woken`.
-    #[derive(Debug)]
+    #[derive(Clone, Debug)]
     pub(crate) struct Polled {
-        pub(crate) now: Arc<Mutex<Result<i64, String>>>,
+        now: Arc<Mutex<Result<i64, String>>>,
         pub(crate) wake: Arc<Notify>,
-        pub(crate) reads: Arc<AtomicUsize>,
+        reads: Arc<AtomicUsize>,
     }
 
     impl Polled {
@@ -278,16 +269,8 @@ pub(crate) mod tests {
             *self.now.lock().expect("revision lock") = revision;
         }
 
-        fn reads(&self) -> usize {
+        pub(crate) fn reads(&self) -> usize {
             self.reads.load(Ordering::Relaxed)
-        }
-
-        fn handle(&self) -> Self {
-            Self {
-                now: Arc::clone(&self.now),
-                wake: Arc::clone(&self.wake),
-                reads: Arc::clone(&self.reads),
-            }
         }
     }
 
@@ -308,8 +291,8 @@ pub(crate) mod tests {
     }
 
     /// `storage` at `revision`, as after a start that applied its documents.
-    fn stored(storage: &Polled, revision: Option<i64>) -> Stored {
-        let mut stored = Stored::new(Some(Box::new(storage.handle())), Vec::new(), revision);
+    pub(crate) fn stored(storage: impl Storage, revision: Option<i64>) -> Stored {
+        let mut stored = Stored::new(Some(Box::new(storage)), Vec::new(), revision);
         stored.settled(&APPLIED);
         stored
     }
@@ -324,10 +307,6 @@ pub(crate) mod tests {
 
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { Ok(0) })
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
         }
 
         fn settled(&self, outcome: &ReloadOutcome) {
@@ -360,7 +339,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_new_revision_is_seen_at_the_next_poll() {
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, Some(1));
+        let mut stored = stored(storage.clone(), Some(1));
 
         storage.set(Ok(2));
 
@@ -375,7 +354,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_same_revision_is_no_change() {
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, Some(1));
+        let mut stored = stored(storage.clone(), Some(1));
 
         assert!(timeout(INTERVAL * 5, stored.changed()).await.is_err());
 
@@ -385,7 +364,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_smaller_revision_is_a_change() {
         let storage = Polled::at(5);
-        let mut stored = stored(&storage, Some(5));
+        let mut stored = stored(storage.clone(), Some(5));
 
         storage.set(Ok(3));
 
@@ -395,7 +374,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_wake_is_read_at_once() {
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, Some(1));
+        let mut stored = stored(storage.clone(), Some(1));
 
         storage.set(Ok(2));
         storage.wake.notify_one();
@@ -406,7 +385,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_wake_that_brings_nothing_is_not_trusted_before_the_next_poll() {
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, Some(1));
+        let mut stored = stored(storage.clone(), Some(1));
 
         storage.wake.notify_one();
         assert!(timeout(INTERVAL / 2, stored.changed()).await.is_err());
@@ -422,7 +401,7 @@ pub(crate) mod tests {
         let log = Capture::default();
         let _logging = log.install();
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, Some(1));
+        let mut stored = stored(storage.clone(), Some(1));
 
         storage.set(Err("store unreachable".to_owned()));
         assert!(timeout(INTERVAL * 3, stored.changed()).await.is_err());
@@ -441,7 +420,7 @@ pub(crate) mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_first_revision_read_is_a_change_when_the_start_read_none() {
         let storage = Polled::at(1);
-        let mut stored = stored(&storage, None);
+        let mut stored = stored(storage.clone(), None);
 
         assert!(timeout(INTERVAL * 2, stored.changed()).await.is_ok());
     }

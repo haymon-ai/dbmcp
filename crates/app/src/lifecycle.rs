@@ -915,10 +915,6 @@ mod tests {
         fn revision(&self) -> crate::storage::BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { panic!("the storage broke") })
         }
-
-        fn woken(&self) -> crate::storage::BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     #[tokio::test]
@@ -1036,10 +1032,6 @@ mod tests {
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { Ok(0) })
         }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     /// Panics as its first load settles.
@@ -1053,10 +1045,6 @@ mod tests {
 
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { Ok(0) })
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
         }
 
         fn settled(&self, _: &ReloadOutcome) {
@@ -1446,10 +1434,6 @@ mod tests {
 
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { Ok(0) })
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
         }
 
         fn settled(&self, outcome: &ReloadOutcome) {
@@ -2364,10 +2348,6 @@ mod tests {
             fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
                 Box::pin(async { Ok(1) })
             }
-
-            fn woken(&self) -> BoxFuture<'_, ()> {
-                Box::pin(std::future::pending())
-            }
         }
 
         #[tokio::test]
@@ -2412,10 +2392,6 @@ mod tests {
 
             fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
                 Box::pin(async { Ok(1) })
-            }
-
-            fn woken(&self) -> BoxFuture<'_, ()> {
-                Box::pin(std::future::pending())
             }
 
             fn settled(&self, outcome: &ReloadOutcome) {

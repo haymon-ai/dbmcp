@@ -600,7 +600,6 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use dbmcp_config::{Configuration, Document, LoadOptions, Sections, load, load_with};
@@ -630,7 +629,7 @@ pub(crate) mod tests {
     use crate::phase::Conditions;
     use crate::sources::Remounted;
     use crate::sources::tests::{call, http_config, keys, tools};
-    use crate::storage::tests::{Polled, digest};
+    use crate::storage::tests::{Polled, digest, stored};
     use crate::storage::{BoxFuture, Storage, Stored};
 
     pub(crate) const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
@@ -822,8 +821,7 @@ pub(crate) mod tests {
     /// Adds `storage`, as after a start that applied its documents.
     fn store(reloader: &mut Reloader, storage: impl Storage) {
         let revision = storage.revision().now_or_never().expect("ready").ok();
-        reloader.start.stored = Stored::new(Some(Box::new(storage)), Vec::new(), revision);
-        reloader.start.stored.settled(&APPLIED);
+        reloader.start.stored = stored(storage, revision);
     }
 
     /// Sleeps `period` on the paused clock, then real time: SQLite connects on its own thread.
@@ -1633,10 +1631,6 @@ pub(crate) mod tests {
             let revision = digest(self.0.borrow().as_deref());
             Box::pin(async move { Ok(revision) })
         }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -1730,25 +1724,6 @@ pub(crate) mod tests {
         assert_eq!(*reloads.borrow(), Some(APPLIED));
         assert!(tools(&server).await.contains(&"crm_read".to_owned()));
         stop.cancel();
-    }
-
-    /// Storage that never changes, counting its `revision` reads.
-    #[derive(Debug, Default)]
-    struct Pending(Arc<AtomicUsize>);
-
-    impl Storage for Pending {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-
-        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Box::pin(async { Ok(0) })
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
-        }
     }
 
     /// Writes `yaml` to the config file and returns what a check reads.
@@ -2006,10 +1981,9 @@ pub(crate) mod tests {
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
         let storage = Polled::at(1);
-        let (revision, wake) = (Arc::clone(&storage.now), Arc::clone(&storage.wake));
-        store(&mut reloader, storage);
-        *revision.lock().expect("revision lock") = Ok(2);
-        wake.notify_one();
+        store(&mut reloader, storage.clone());
+        storage.set(Ok(2));
+        storage.wake.notify_one();
         let mut ticks = ticked().await;
 
         tokio::select! {
@@ -2032,10 +2006,9 @@ pub(crate) mod tests {
             mut reloader,
             ..
         } = Fixture::start(&sqlite(&["sales"])).await;
-        let storage = Pending::default();
-        let reads = Arc::clone(&storage.0);
-        store(&mut reloader, storage);
-        reads.store(0, Ordering::Relaxed);
+        let storage = Polled::at(0);
+        store(&mut reloader, storage.clone());
+        let before = storage.reads();
         let mut ticks = ticked().await;
 
         for _ in 0..3 {
@@ -2045,10 +2018,7 @@ pub(crate) mod tests {
             assert!(matches!(input, Input::Checked(None)), "{input:?}");
         }
 
-        assert!(
-            reads.load(Ordering::Relaxed) >= 1,
-            "the revision is polled between file checks"
-        );
+        assert!(storage.reads() > before, "the revision is polled between file checks");
     }
 
     #[tokio::test]
@@ -2132,10 +2102,6 @@ pub(crate) mod tests {
 
         fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
             self.documents.revision()
-        }
-
-        fn woken(&self) -> BoxFuture<'_, ()> {
-            Box::pin(std::future::pending())
         }
 
         fn settled(&self, outcome: &ReloadOutcome) {
