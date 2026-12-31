@@ -1759,6 +1759,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_document_resolves_against_the_stored_dir_and_files_against_the_working_dir() {
+        let mut fixture = Fixture::new()
+            .config("dbmcp.yaml", "database:\n  ssl_cert: certs/cert.pem\n")
+            .env_file(".env", "DBMCP_DB_SSL_KEY=certs/key.pem\n");
+        fixture.options.stored_dir = Some(fixture.dir.path().join("store"));
+        fixture.options.documents = vec![Document::new("settings", "database:\n  ssl_ca: certs/ca.pem\n")];
+        let loaded = fixture.ok();
+        let db = &loaded.config.sources[0].database;
+        let at = |path: &str| Some(fixture.dir.path().join(path).display().to_string());
+        assert_eq!(db.ssl_ca, at("store/certs/ca.pem"));
+        assert_eq!(db.ssl_cert, at("certs/cert.pem"));
+        assert_eq!(db.ssl_key, at("certs/key.pem"));
+    }
+
+    #[test]
+    fn file_lists_of_the_environment_resolve_against_the_working_dir() {
+        let mut fixture = Fixture::new()
+            .env("DBMCP_CONFIG_FILE", "dbmcp.yaml")
+            .env("DBMCP_ENV_FILE", ".env");
+        fixture.write("dbmcp.yaml", "database:\n  host: file\n");
+        fixture.write(".env", "DBMCP_DB_USER=file\n");
+        fixture.options.stored_dir = Some(fixture.dir.path().join("store"));
+        let loaded = fixture.ok();
+        let db = &loaded.config.sources[0].database;
+        assert_eq!((db.host.as_str(), db.user.as_str()), ("file", "file"));
+    }
+
+    #[test]
     fn a_broken_document_is_named_in_the_error() {
         let mut fixture = Fixture::new();
         fixture.options.documents = vec![Document {

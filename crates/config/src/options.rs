@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Inputs to [`load`](crate::load).
 #[non_exhaustive]
@@ -18,6 +18,10 @@ pub struct LoadOptions {
     pub environment: HashMap<String, String>,
     /// Directory relative `--config-file` / `--env-file` paths resolve against.
     pub working_dir: PathBuf,
+    /// Directory relative paths in [`documents`](Self::documents) and [`Entries`](crate::Entries) resolve against.
+    ///
+    /// `None` is [`working_dir`](Self::working_dir).
+    pub stored_dir: Option<PathBuf>,
     /// Home directory for `~` expansion and the default `known_hosts`.
     pub home: Option<PathBuf>,
     /// YAML read after the config files, as one more config file each.
@@ -39,7 +43,13 @@ pub struct LoadOptions {
     pub isolates: bool,
 }
 
-/// YAML config text, read as a config file at [`LoadOptions::working_dir`] joined with its name.
+impl LoadOptions {
+    pub(crate) fn stored_base(&self) -> &Path {
+        self.stored_dir.as_deref().unwrap_or(&self.working_dir)
+    }
+}
+
+/// YAML config text, read as a config file at [`LoadOptions::stored_dir`] joined with its name.
 ///
 /// It is not in [`Loaded::files`](crate::Loaded::files). `Debug` leaves out `text`, which can hold secrets.
 #[non_exhaustive]

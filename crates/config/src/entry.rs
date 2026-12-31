@@ -29,7 +29,7 @@ pub struct Entries {
     /// `PGHOSTADDR` of the process env, never of an env file.
     pghostaddr: HashMap<String, String>,
     model: Option<registry::Value>,
-    working_dir: PathBuf,
+    stored_dir: PathBuf,
     home: Option<PathBuf>,
 }
 
@@ -56,7 +56,7 @@ impl Entries {
             variables,
             pghostaddr,
             model: settings.get(PRIVACY_MODEL).cloned(),
-            working_dir: options.working_dir.clone(),
+            stored_dir: options.stored_base().to_path_buf(),
             home: options.home.clone(),
         }
     }
@@ -73,7 +73,7 @@ impl Entries {
     /// Checks `entry` as the config file entry `id`; returns its source and warnings.
     ///
     /// It inherits only `privacy.model`; relative paths resolve against
-    /// [`LoadOptions::working_dir`]. `secrets`, by setting path, replace the
+    /// [`LoadOptions::stored_dir`]. `secrets`, by setting path, replace the
     /// entry's values and are not interpolated. An `ssh.local_port` shared
     /// with another source is not noticed.
     ///
@@ -120,7 +120,7 @@ impl Entries {
         }
 
         let home = self.home.as_deref();
-        let (id, settings) = settings::entry(id, entry, &self.working_dir, home, self.model.clone())
+        let (id, settings) = settings::entry(id, entry, &self.stored_dir, home, self.model.clone())
             .map_err(|reasons| reasons.join("\n"))?;
         let resolver = Resolver {
             settings: &settings,
@@ -647,6 +647,18 @@ mod tests {
         let ssh = fixture.check(&entry).expect("valid").0.ssh.expect("ssh");
         assert_eq!(ssh.key, Some(fixture.dir.path().join("home").join("id")));
         assert_eq!(ssh.known_hosts, Some(fixture.dir.path().join("hosts")));
+    }
+
+    #[test]
+    fn paths_resolve_against_the_stored_dir_when_set() {
+        let mut fixture = Fixture::new();
+        fixture.options.stored_dir = Some(fixture.dir.path().join("store"));
+        let entry = json!({"database": {"backend": "sqlite", "name": "data/shop.db"}});
+        let (source, _) = fixture.check(&entry).expect("valid");
+        assert_eq!(
+            source.database.name,
+            Some(fixture.dir.path().join("store/data/shop.db").display().to_string())
+        );
     }
 
     #[test]
