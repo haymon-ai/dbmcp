@@ -602,7 +602,7 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
-    use dbmcp_config::{Configuration, Document, LoadOptions, Sections, load, load_with};
+    use dbmcp_config::{Configuration, Document, Entries, LoadOptions, Sections, load, load_with};
     use dbmcp_mcp::Server;
     use dbmcp_policy::Process;
     use dbmcp_telemetry::ReloadError;
@@ -682,6 +682,7 @@ pub(crate) mod tests {
             let server = Server::new(Implementation::new("test", "0"), metrics.clone(), Vec::new());
             let fleet = Fleet::start(
                 None,
+                watch::Sender::new(Arc::new(loaded.entries)),
                 configured,
                 loaded.broken,
                 Arc::clone(&process),
@@ -747,10 +748,11 @@ pub(crate) mod tests {
         let process = Arc::new(Process::new([]).expect("process builds"));
         let metrics = Metrics::default();
         let fake = Fake::new(vec![listed("1", "one"), broken("2", "two")]);
-        let mut feed = feed(fake.clone(), Setup::FirstCall);
-        feed.entries = loaded.entries;
+        let entries = watch::Sender::new(Arc::new(loaded.entries));
+        let mut live = entries.subscribe();
         let fleet = Fleet::start(
-            Some(feed),
+            Some(feed(fake.clone(), Setup::FirstCall)),
+            entries,
             &[],
             Vec::new(),
             Arc::clone(&process),
@@ -774,6 +776,7 @@ pub(crate) mod tests {
             ["old", "new"],
             "the catalog is read again with the new variables"
         );
+        assert_eq!(name(&live.borrow_and_update()).as_deref(), Some("new"));
         let applied = ReloadOutcome::Applied {
             pending_restart: Vec::new(),
             broken: vec!["two".to_owned()],
@@ -785,6 +788,7 @@ pub(crate) mod tests {
         reloader.fleet_mut().step().await;
         assert_eq!(fake.names(), ["old", "new", "new"], "a broken source is checked again");
         assert!(!reloader.fleet_mut().degraded(), "the source recovered");
+        assert!(!live.has_changed().expect("open"), "the entries stayed the same");
 
         fake.asked();
         std::fs::write(&file, "# edited\ntransport: http\n").expect("edit config");
@@ -792,6 +796,7 @@ pub(crate) mod tests {
         reloader.fleet_mut().step().await;
         assert_eq!(fake.names(), ["old", "new", "new"], "no entry depends on the change");
         assert_eq!(fake.asked(), [1], "only the changes are read");
+        assert!(!live.has_changed().expect("open"), "no entry depends on the change");
 
         std::fs::write(&env, "NAME=newer\n").expect("edit env file");
         reloader.reload().await.expect("reload applies");
@@ -816,6 +821,70 @@ pub(crate) mod tests {
         std::fs::write(&file, "transport: http\nprivacy:\n  model: other\n").expect("edit config");
         let refused = reloader.reload().await.expect_err("the model loads only at the start");
         assert_eq!(refused.pending_restart(), Some(&["privacy.model".to_owned()][..]));
+        assert_eq!(name(&live.borrow_and_update()).as_deref(), Some("newer"));
+    }
+
+    #[tokio::test]
+    async fn a_reload_hands_on_the_entries_its_sources_are_served_with() {
+        let yaml = "database:\n  backend: sqlite\n  name: ':memory:'\n";
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("dbmcp.yaml");
+        std::fs::write(&file, yaml).expect("write config");
+        let env = dir.path().join(".env");
+        std::fs::write(&env, "NAME=old\n").expect("write env file");
+        let mut options = LoadOptions::default();
+        options.config_files = vec![file.clone()];
+        options.env_files = vec![env.clone()];
+        let loaded = load(&options).expect("config loads");
+        let configured = &loaded.config.sources;
+        let process = Arc::new(
+            Process::new(configured.iter().filter_map(|source| source.privacy.as_ref())).expect("process builds"),
+        );
+        let server = Server::new(Implementation::new("test", "0"), (), Vec::new());
+        let entries = watch::Sender::new(Arc::new(loaded.entries.clone()));
+        let mut live = entries.subscribe();
+        let fleet = Fleet::start(
+            None,
+            entries,
+            configured,
+            loaded.broken,
+            Arc::clone(&process),
+            server.clone(),
+            Metrics::default(),
+        );
+        let fleet = fleet.await.expect("a source is set up");
+        let start = Start {
+            drafts: Drafts::new(options, Vec::new(), Vec::new()),
+            ..Start::for_test(loaded.config)
+        };
+        let mut reloader = Reloader::new(start, process, server, fleet);
+
+        std::fs::write(&file, format!("# edited\n{yaml}")).expect("edit config");
+        reloader.reload().await.expect("reload applies");
+        assert!(!live.has_changed().expect("open"), "no entry depends on the change");
+
+        std::fs::write(&env, "NAME=new\n").expect("edit env file");
+        reloader.reload().await.expect("reload applies");
+        assert!(live.has_changed().expect("open"));
+        assert_eq!(name(&live.borrow_and_update()).as_deref(), Some("new"));
+
+        std::fs::write(&env, "NAME=refused\n").expect("edit env file");
+        std::fs::write(&file, format!("log_level: debug\n{yaml}")).expect("edit config");
+        reloader.reload().await.expect_err("the log level needs a restart");
+        assert!(
+            !live.has_changed().expect("open"),
+            "a refused reload serves nothing new"
+        );
+        assert_eq!(name(&live.borrow()).as_deref(), Some("new"));
+    }
+
+    /// The database name an entry of `${NAME}` gets from `entries`.
+    pub(crate) fn name(entries: &Entries) -> Option<String> {
+        let entry = serde_json::json!({ "database": { "backend": "sqlite", "name": "${NAME}" } });
+        let (source, _) = entries
+            .check("env", &entry, &std::collections::BTreeMap::new())
+            .expect("the entry is valid");
+        source.database.name
     }
 
     /// Adds `storage`, as after a start that applied its documents.

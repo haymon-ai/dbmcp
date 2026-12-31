@@ -18,7 +18,11 @@ use crate::follower::{Feed, Followed, Follower};
 use crate::metrics::Metrics;
 use crate::sources::{Remounted, Sources, listed};
 
-pub(crate) struct Fleet(Kind);
+pub(crate) struct Fleet {
+    kind: Kind,
+    /// What the sources are served with; changed only by a reload that changes them.
+    entries: watch::Sender<Arc<Entries>>,
+}
 
 enum Kind {
     /// A reload replaces them.
@@ -29,7 +33,8 @@ enum Kind {
 
 struct Catalogued {
     followed: watch::Receiver<Followed>,
-    entries: watch::Sender<Arc<Entries>>,
+    /// Sent to have the catalog read again.
+    reread: watch::Sender<Arc<Entries>>,
     /// The follower's sources, replaced ones included.
     closing: TaskTracker,
     /// `Some` until [`Fleet::follow`].
@@ -39,9 +44,10 @@ struct Catalogued {
 }
 
 impl Fleet {
-    /// `server` must hold no sources yet.
+    /// `server` must hold no sources yet; `entries` holds those of the start load.
     pub(crate) async fn start(
         feed: Option<Feed>,
+        entries: watch::Sender<Arc<Entries>>,
         sources: &[Source],
         broken: Vec<Broken>,
         process: Arc<Process>,
@@ -50,21 +56,28 @@ impl Fleet {
     ) -> Result<Self, ErrorKind> {
         let Some(feed) = feed else {
             let sources = Sources::configured(sources, broken, process, server, metrics).await?;
-            return Ok(Self(Kind::Config(sources)));
+            return Ok(Self {
+                kind: Kind::Config(sources),
+                entries,
+            });
         };
-        let follower = Follower::start(feed, process, server, metrics).await?;
-        Ok(Self(Kind::Catalog(Catalogued {
-            followed: follower.followed(),
-            entries: follower.entries(),
-            closing: follower.closing(),
-            follower: Some(follower),
-            task: None,
-        })))
+        let started = Arc::clone(&entries.borrow());
+        let follower = Follower::start(feed, started, process, server, metrics).await?;
+        Ok(Self {
+            kind: Kind::Catalog(Catalogued {
+                followed: follower.followed(),
+                reread: follower.entries(),
+                closing: follower.closing(),
+                follower: Some(follower),
+                task: None,
+            }),
+            entries,
+        })
     }
 
     /// The sources whose settings are valid; none once a catalog is [followed](Fleet::follow).
     pub(crate) fn valid(&self) -> Vec<&Source> {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(sources) => sources.valid().collect(),
             Kind::Catalog(catalogued) => catalogued.follower.iter().flat_map(Follower::valid).collect(),
         }
@@ -72,7 +85,7 @@ impl Fleet {
 
     /// Follows the catalog until `stop`; a config has nothing to follow.
     pub(crate) fn follow(&mut self, stop: CancellationToken) {
-        if let Kind::Catalog(catalogued) = &mut self.0
+        if let Kind::Catalog(catalogued) = &mut self.kind
             && let Some(follower) = catalogued.follower.take()
         {
             catalogued.task = Some(tokio::spawn(follower.follow(stop)));
@@ -81,7 +94,7 @@ impl Fleet {
 
     /// What `/readyz` answers from, if not from a ping.
     pub(crate) fn readable(&self) -> Option<watch::Receiver<Followed>> {
-        match &self.0 {
+        match &self.kind {
             Kind::Catalog(catalogued) => Some(catalogued.followed.clone()),
             Kind::Config(_) => None,
         }
@@ -89,12 +102,18 @@ impl Fleet {
 
     /// A catalog keeps its sources; a broken one has it read again, as a file it lacked may exist now.
     pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Remounted {
-        match &mut self.0 {
+        let changed = self.entries.send_if_modified(|running| {
+            let changed = **running != entries;
+            if changed {
+                *running = Arc::new(entries);
+            }
+            changed
+        });
+        match &mut self.kind {
             Kind::Config(running) => running.apply(listed(sources, broken), None),
             Kind::Catalog(catalogued) => {
-                let broken = !catalogued.followed.borrow().broken.is_empty();
-                if broken || **catalogued.entries.borrow() != entries {
-                    catalogued.entries.send_replace(Arc::new(entries));
+                if changed || !catalogued.followed.borrow().broken.is_empty() {
+                    catalogued.reread.send_replace(Arc::clone(&self.entries.borrow()));
                 }
                 Remounted::default()
             }
@@ -103,22 +122,22 @@ impl Fleet {
 
     /// Whether `entries` name a model other than the one the catalog is read with.
     pub(crate) fn remodels(&self, entries: &Entries) -> bool {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(_) => false,
-            Kind::Catalog(catalogued) => catalogued.entries.borrow().model() != entries.model(),
+            Kind::Catalog(_) => self.entries.borrow().model() != entries.model(),
         }
     }
 
     /// Ids of the broken sources, sorted.
     pub(crate) fn broken(&self) -> Vec<String> {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(sources) => sources.broken_ids(),
             Kind::Catalog(catalogued) => catalogued.followed.borrow().broken.clone(),
         }
     }
 
     pub(crate) fn degraded(&self) -> bool {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(sources) => !sources.broken().is_empty(),
             Kind::Catalog(catalogued) => catalogued.followed.borrow().degraded(),
         }
@@ -128,7 +147,7 @@ impl Fleet {
     ///
     /// Cancel-safe.
     pub(crate) async fn changed(&mut self) {
-        if let Kind::Catalog(catalogued) = &mut self.0
+        if let Kind::Catalog(catalogued) = &mut self.kind
             && catalogued.followed.changed().await.is_ok()
         {
             return;
@@ -140,7 +159,7 @@ impl Fleet {
     ///
     /// Unbounded: the caller times it out.
     pub(crate) async fn close(&mut self, server: &Server) {
-        if let Kind::Catalog(catalogued) = &mut self.0
+        if let Kind::Catalog(catalogued) = &mut self.kind
             && let Some(task) = catalogued.task.take()
         {
             // It ends abnormally only by a panic, which cannot leave a swap half done.
@@ -153,7 +172,7 @@ impl Fleet {
 
     #[cfg(test)]
     pub(crate) fn sources(&self) -> &Sources {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(sources) => sources,
             Kind::Catalog(_) => panic!("a catalog's sources are the follower's"),
         }
@@ -161,7 +180,7 @@ impl Fleet {
 
     #[cfg(test)]
     pub(crate) async fn step(&mut self) -> bool {
-        match &mut self.0 {
+        match &mut self.kind {
             Kind::Catalog(Catalogued {
                 follower: Some(follower),
                 ..
@@ -171,7 +190,7 @@ impl Fleet {
     }
 
     pub(crate) fn closing(&self) -> TaskTracker {
-        match &self.0 {
+        match &self.kind {
             Kind::Config(sources) => sources.closing(),
             Kind::Catalog(catalogued) => catalogued.closing.clone(),
         }
