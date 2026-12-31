@@ -180,12 +180,39 @@ async fn write_refuses_attach_and_detach() {
         ),
         ("DETACH DATABASE main", SqlError::AttachBlocked),
         ("\u{feff}ATTACH ':memory:' AS other", SqlError::UnreadableCharacter),
+        ("SELECT $a(');ATTACH ':memory:' AS o;--'", SqlError::UnreadableCharacter),
+        (
+            "SELECT @a(\");ATTACH ':memory:' AS p;--\"",
+            SqlError::UnreadableCharacter,
+        ),
     ] {
         let err = try_write(&source, sql).await.expect_err(sql);
         assert_eq!(err.to_string(), expected.to_string(), "{sql:?}");
     }
     let schemas = try_read(&source, "PRAGMA database_list").await.expect("list runs").rows;
     assert_eq!(schemas.len(), 1, "{schemas:?}");
+}
+
+#[tokio::test]
+async fn read_and_explain_refuse_tcl_variables() {
+    let source = source(true);
+    let sql = "SELECT $x::a(');ATTACH \":memory:\" AS o;--')";
+    let err = try_read(&source, sql).await.expect_err("read refuses");
+    assert_eq!(err.to_string(), SqlError::UnreadableCharacter.to_string());
+    let err = try_explain(&source, sql).await.expect_err("explain refuses");
+    assert_eq!(err.to_string(), SqlError::UnreadableCharacter.to_string());
+    let schemas = try_read(&source, "PRAGMA database_list").await.expect("list runs").rows;
+    assert_eq!(schemas.len(), 1, "{schemas:?}");
+}
+
+#[tokio::test]
+async fn write_refuses_vacuum_into() {
+    let source = source(false);
+    let path = std::env::temp_dir().join(format!("dbmcp-vacuum-{}.db", std::process::id()));
+    let sql = format!("VACUUM INTO '{}'", path.display());
+    let err = try_write(&source, &sql).await.expect_err("write refuses");
+    assert_eq!(err.to_string(), SqlError::VacuumIntoBlocked.to_string());
+    assert!(!path.exists(), "{path:?}");
 }
 
 #[tokio::test]

@@ -205,7 +205,7 @@ mod tests {
     }
 
     /// Text before `ATTACH` that a tokenizer and `SQLite` could split differently.
-    const BEFORE: [&str; 14] = [
+    const BEFORE: [&str; 19] = [
         "",
         ";",
         "SELECT 1;",
@@ -220,6 +220,11 @@ mod tests {
         "SELECT 1 -- ;\n",
         "SELECT 1 /*",
         "SELECT '",
+        "SELECT $a(');",
+        "SELECT @a(\");",
+        "SELECT :a(');",
+        "SELECT #a(');",
+        "SELECT $x::a(');",
     ];
 
     /// Text `SQLite`, sqlx or a tokenizer could read as space.
@@ -237,12 +242,19 @@ mod tests {
                 .iter()
                 .flat_map(|first| GAPS.iter().map(move |second| (first, second)))
             {
-                for attach in ["ATTACH ':memory:' AS other", "attach ':memory:' as other"] {
+                for attach in [
+                    "ATTACH ':memory:' AS other",
+                    "attach ':memory:' as other",
+                    "ATTACH ':memory:' AS other;--'",
+                    "ATTACH ':memory:' AS other;--\"",
+                ] {
                     let query = format!("{before}{first}{second}{attach}");
                     let result = source.write(WriteRequest { query: query.clone() }).await;
                     refused += usize::from(matches!(
                         result,
-                        Err(ToolError::Statement(EnforceError::Sql(SqlError::AttachBlocked)))
+                        Err(ToolError::Statement(EnforceError::Sql(
+                            SqlError::AttachBlocked | SqlError::UnreadableCharacter
+                        )))
                     ));
                     let mut window = window();
                     let schemas = source

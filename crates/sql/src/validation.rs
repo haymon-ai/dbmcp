@@ -41,7 +41,8 @@ pub enum StatementKind {
 /// 6. No INTO OUTFILE/DUMPFILE clauses
 /// 7. On `MySQL` / `MariaDB`, no executable comments (`/*! … */`, `/*M! … */`)
 ///    and no characters the tokenizer cannot read
-/// 8. On `SQLite`, a `PRAGMA` only in a listed read form
+/// 8. On `SQLite`, a `PRAGMA` only in a listed read form, and no Tcl variable
+///    with a `(…)` or `::` part (`$a(…)`, `@a::b`), which the tokenizer splits otherwise
 /// 9. On `SQLite` / `PostgreSQL`, no NUL byte; on `PostgreSQL`, no `U&"…"` identifier
 ///
 /// # Errors
@@ -215,27 +216,30 @@ fn is_diagnostics(variable: &[Ident]) -> bool {
     }
 }
 
-/// Validates SQL for the write tool, rejecting `USE`, `ATTACH`, `DETACH` and NUL bytes.
+/// Validates SQL for the write tool, rejecting `USE`, `ATTACH`, `DETACH`, `VACUUM INTO` and NUL bytes.
 ///
 /// On `PostgreSQL`, only a NUL byte is rejected.
 ///
 /// `USE` would change the database of a pooled connection for later
-/// queries, and `SQLite`'s `ATTACH` opens any file the process can reach.
+/// queries. `SQLite`'s `ATTACH` opens any file the process can reach, and
+/// its `VACUUM INTO` writes a copy of the database to any file the process
+/// can write.
 /// The SQL is not parsed, so the database reports its own error for
 /// syntax the parser does not know (e.g. `MySQL` routine bodies, `DO`).
 /// Instead the tokens, executable comments (`/*! … */`, `/*M! … */`)
 /// expanded, are split at `;` and any part starting with a refused keyword
 /// is refused; the server refuses `USE` inside stored programs anyway. Only
-/// `MySQL` and `MariaDB` have `USE`, only `SQLite` has `ATTACH`. Comments
-/// and characters the server reads otherwise are rejected first, so they
-/// cannot hide a refused statement.
+/// `MySQL` and `MariaDB` have `USE`, only `SQLite` has `ATTACH` and
+/// `VACUUM INTO`. Comments, characters and `SQLite` variables the server
+/// reads otherwise are rejected first, so they cannot hide a refused statement.
 ///
 /// # Errors
 ///
 /// Returns [`SqlError::Parse`] for SQL the tokenizer cannot read,
 /// [`SqlError::UnreadableCharacter`] for a NUL byte or SQL the server reads
 /// otherwise, [`SqlError::UseBlocked`] if any statement starts with `USE`,
-/// or [`SqlError::AttachBlocked`] if one starts with `ATTACH` or `DETACH`.
+/// [`SqlError::AttachBlocked`] if one starts with `ATTACH` or `DETACH`, or
+/// [`SqlError::VacuumIntoBlocked`] for a `VACUUM` with `INTO`.
 pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
     if has_nul(sql, dialect) {
         return Err(SqlError::UnreadableCharacter);
@@ -250,11 +254,14 @@ pub fn validate_write(sql: &str, dialect: Dialect) -> Result<(), SqlError> {
         Dialect::Postgres => Ok(()),
         Dialect::Sqlite => {
             let tokens = dialect.tokenize(sql).map_err(parse_error)?;
-            if tokens.iter().any(is_sqlite_space) {
+            if tokens.iter().any(is_sqlite_space) || has_tcl_variable(&tokens) {
                 return Err(SqlError::UnreadableCharacter);
             }
             if any_starts_with(&tokens, &[Keyword::ATTACH, Keyword::DETACH]) {
                 return Err(SqlError::AttachBlocked);
+            }
+            if tokens.split(|token| *token == Token::SemiColon).any(is_vacuum_into) {
+                return Err(SqlError::VacuumIntoBlocked);
             }
             Ok(())
         }
@@ -337,6 +344,40 @@ fn is_sqlite_space(token: &Token) -> bool {
     matches!(token, Token::Word(word) if word.quote_style.is_none() && word.value.contains(space))
 }
 
+/// Reports whether `statement` is a `VACUUM` with `INTO`, which writes a copy of the database to a file.
+fn is_vacuum_into(statement: &[Token]) -> bool {
+    starts_with(statement, &[Keyword::VACUUM])
+        && statement.iter().any(
+            |token| matches!(token, Token::Word(word) if word.quote_style.is_none() && word.keyword == Keyword::INTO),
+        )
+}
+
+/// Reports whether `tokens` hold a `SQLite` Tcl variable with a `(…)` or `::` part.
+///
+/// `SQLite` reads `$`, `@`, `:` or `#` and a name as one variable, and a
+/// `(` after the name continues it up to the next `)` or space, quotes
+/// included; `::` joins further name parts. The tokenizer ends the variable
+/// at either, so a quote inside `(…)` starts a string that can hide the next
+/// statement. No parameter is bound, so such a variable is always `NULL`.
+fn has_tcl_variable(tokens: &[Token]) -> bool {
+    (0..tokens.len()).any(|start| {
+        let rest = match &tokens[start..] {
+            [Token::Placeholder(p), rest @ ..] if !p.starts_with('?') => rest,
+            [Token::AtSign | Token::Colon | Token::Sharp, rest @ ..] => rest,
+            _ => return false,
+        };
+        let name = |token: &Token| match token {
+            Token::Word(word) => word.quote_style.is_none(),
+            Token::Number(..) | Token::Placeholder(_) => true,
+            _ => false,
+        };
+        matches!(
+            rest.iter().find(|token| !name(token)),
+            Some(Token::LParen | Token::DoubleColon)
+        )
+    })
+}
+
 /// Validates that a SQL string contains exactly one statement.
 ///
 /// Unlike [`validate_read`], any statement type is accepted.
@@ -385,7 +426,7 @@ fn parse_one(sql: &str, dialect: Dialect) -> Result<Statement, SqlError> {
 ///
 /// First rejects SQL the server may read differently: on `MySQL`/`MariaDB`,
 /// executable comments (matched on raw text, string literals included); on
-/// every dialect but `SQLite`, tokens the server reads otherwise (see [`unreadable`]).
+/// every dialect, tokens the server reads otherwise (see [`unreadable`]).
 fn parse_single(sql: &str, dialect: Dialect) -> Result<Option<Statement>, SqlError> {
     if has_hints(dialect) && ["/*!", "/*M!", "/*m!"].iter().any(|p| sql.contains(p)) {
         return Err(SqlError::ExecutableCommentBlocked);
@@ -422,6 +463,7 @@ fn unreadable(sql: &str, dialect: Dialect) -> Result<bool, TokenizerError> {
         Dialect::Mysql | Dialect::Mariadb => Ok(dialect.tokenize(sql)?.iter().any(is_unreadable)),
         // The server reads `U&"` only with no space between.
         Dialect::Postgres if sql.contains("&\"") => Ok(dialect.tokenize(sql)?.windows(3).any(is_unicode_ident)),
+        Dialect::Sqlite if sql.contains(['$', '@', ':', '#']) => Ok(has_tcl_variable(&dialect.tokenize(sql)?)),
         Dialect::Postgres | Dialect::Sqlite => Ok(false),
     }
 }
@@ -1118,6 +1160,72 @@ mod tests {
             );
         }
         assert!(validate_write("INSERT INTO t VALUES ('\u{feff}\u{3000}')", Dialect::Sqlite).is_ok());
+    }
+
+    #[test]
+    fn sqlite_tcl_variables_are_blocked() {
+        for sql in [
+            "SELECT $a(');ATTACH ':memory:' AS o;--'",
+            "SELECT @a(\");ATTACH ':memory:' AS o;--\"",
+            "SELECT :a(');ATTACH ':memory:' AS o;--'",
+            "SELECT #a(');ATTACH ':memory:' AS o;--'",
+            "SELECT $x::a(');ATTACH \":memory:\" AS o;--')",
+            "SELECT $::a(');ATTACH ':memory:' AS o;--'",
+            "SELECT :1a(');ATTACH ':memory:' AS o;--'",
+            "SELECT $a\u{3000}(');ATTACH ':memory:' AS o;--'",
+            "SELECT $a$b(x)",
+            "SELECT $a::b",
+        ] {
+            assert_matches!(
+                validate_write(sql, Dialect::Sqlite),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+            assert_matches!(
+                validate_read(sql, Dialect::Sqlite),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+            assert_matches!(
+                validate_explain(sql, Dialect::Sqlite, false),
+                Err(SqlError::UnreadableCharacter),
+                "{sql:?}"
+            );
+        }
+        for sql in [
+            "SELECT $a, @b, :c, ?1, ?",
+            "SELECT $a + (1)",
+            "SELECT @a.b",
+            "SELECT a$b(1)",
+            "SELECT '$a(', \"@a::b\"",
+            "SELECT 1 -- $a(",
+        ] {
+            assert!(validate_write(sql, Dialect::Sqlite).is_ok(), "{sql:?}");
+            assert!(validate_read(sql, Dialect::Sqlite).is_ok(), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn write_rejects_vacuum_into_on_sqlite() {
+        for sql in [
+            "VACUUM INTO '/tmp/copy.db'",
+            "vacuum main into '/tmp/copy.db'",
+            "INSERT INTO t VALUES (1); VACUUM INTO '/tmp/copy.db'",
+        ] {
+            assert_matches!(
+                validate_write(sql, Dialect::Sqlite),
+                Err(SqlError::VacuumIntoBlocked),
+                "{sql:?}"
+            );
+        }
+        for sql in [
+            "VACUUM",
+            "VACUUM main",
+            "VACUUM \"into\"",
+            "INSERT INTO t VALUES (1); VACUUM",
+        ] {
+            assert!(validate_write(sql, Dialect::Sqlite).is_ok(), "{sql:?}");
+        }
     }
 
     #[test]

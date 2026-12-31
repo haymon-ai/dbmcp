@@ -15,9 +15,11 @@ impl SqliteSource {
     /// # Errors
     ///
     /// Returns [`SqlError::ReadonlyViolation`] in read-only mode,
-    /// [`SqlError::UnreadableCharacter`] for a NUL byte or a space the
-    /// tokenizer reads as a letter, [`SqlError::AttachBlocked`] for `ATTACH`
-    /// or `DETACH`, [`SqlError::Parse`] for SQL the tokenizer cannot read,
+    /// [`SqlError::UnreadableCharacter`] for a NUL byte, a space the
+    /// tokenizer reads as a letter or a Tcl variable with `(…)` or `::`,
+    /// [`SqlError::AttachBlocked`] for `ATTACH` or `DETACH`,
+    /// [`SqlError::VacuumIntoBlocked`] for `VACUUM INTO`,
+    /// [`SqlError::Parse`] for SQL the tokenizer cannot read,
     /// or [`SqlError`] if the query fails. With column rules, also the
     /// policy's rejection or a withheld database error.
     ///
@@ -26,6 +28,7 @@ impl SqliteSource {
     /// [`SqlError::Parse`]: dbmcp_sql::SqlError::Parse
     /// [`SqlError::ReadonlyViolation`]: dbmcp_sql::SqlError::ReadonlyViolation
     /// [`SqlError::UnreadableCharacter`]: dbmcp_sql::SqlError::UnreadableCharacter
+    /// [`SqlError::VacuumIntoBlocked`]: dbmcp_sql::SqlError::VacuumIntoBlocked
     pub async fn write(&self, WriteRequest { query }: WriteRequest) -> Result<WriteResponse, ToolError> {
         validate_write(&query, Dialect::Sqlite)?;
         let mut window = self.window(0, None);

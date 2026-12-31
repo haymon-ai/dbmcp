@@ -39,7 +39,9 @@ On SQLite, `read` runs these pragmas in bare form (`PRAGMA user_version`): `user
 
 `write` splits statements the way the server does under the default `sql_mode` and a client charset such as `utf8mb4`. Under `ANSI_QUOTES`, `NO_BACKSLASH_ESCAPES`, or a multibyte client charset (`big5`, `cp932`, `gb18030`, `gbk`, `sjis`), including one a statement of the same call sets, the server can read a `USE` the check does not see. That `USE` applies only to the rest of its call: the connection a `write` call used is closed afterwards (see [Session reset](/features/database#session-reset)).
 
-On SQLite, `write` rejects `ATTACH` and `DETACH`, in every statement of a call: `ATTACH` opens any database file the server process can reach, so a client could read or change files other than the configured database. `write` also rejects a space character that SQLite skips but the check reads as part of a name (such as a byte order mark or a no-break space outside quotes), because it could hide an `ATTACH`.
+On SQLite, `write` rejects `ATTACH` and `DETACH`, in every statement of a call: `ATTACH` opens any database file the server process can reach, so a client could read or change files other than the configured database. `write` also rejects a space character that SQLite skips but the check reads as part of a name (such as a byte order mark or a no-break space outside quotes), because it could hide an `ATTACH`. It also rejects `VACUUM … INTO`, which writes a copy of the database to any file the server process can write.
+
+On SQLite, `read`, `explain` and `write` reject a variable such as `$a(…)` or `@a::b`: SQLite reads the part in parentheses as part of the variable, quotes included, while the check reads a string that could hide a second statement. No parameters are bound, so these variables are always `NULL`.
 
 This validation is always enforced, even when read-only mode is disabled, preventing write statements from being smuggled through the read tool.
 
