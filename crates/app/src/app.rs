@@ -55,7 +55,7 @@ pub struct App {
 
     pub(crate) homepage: Option<&'static str>,
 
-    storage: Option<Box<dyn Storage>>,
+    pub(crate) storage: Option<Box<dyn Storage>>,
 
     catalog: Option<Attached>,
 

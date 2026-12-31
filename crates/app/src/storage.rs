@@ -35,9 +35,8 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// How the config from the last [`Storage::load`] ended: at the start once
     /// the transport listens, then after each reload from a new load until one applies.
     ///
-    /// Stdio listens at once, so a failed handshake comes after it. A start that
-    /// serves the [`fallback`](Self::fallback) settles as
-    /// [`Refused`](ReloadOutcome::Refused), with why the newest documents were left.
+    /// Stdio listens at once, so a failed handshake comes after it. A start on the
+    /// [`fallback`](Self::fallback) settles as [`Refused`](ReloadOutcome::Refused).
     fn settled(&self, outcome: &ReloadOutcome) {
         let _ = outcome;
     }
@@ -45,11 +44,10 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// Older YAML that served before, for a start the newest documents fail.
     ///
     /// Asked at most once, when the start's storage load, config check or an
-    /// [`Extension::init`](crate::Extension::init) fails; a failure once the
-    /// sources build, a failed bind included, does not ask. The start then runs
-    /// again on these documents, and fails with the first failure if they fail
-    /// too before the sources build; a later failure is answered as its own.
-    /// They serve until the next change. `None`, the default, fails the start.
+    /// [`Extension::init`](crate::Extension::init) fails, never once the sources
+    /// build. The start runs again on these documents and, if they fail too,
+    /// fails with the first failure. They serve until the next change. `None`,
+    /// the default, fails the start.
     fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
         Box::pin(async { None })
     }
@@ -78,8 +76,7 @@ pub(crate) struct Stored {
     load: Load,
     /// The last load has not applied yet.
     unsettled: bool,
-    /// Why the start left the newest documents for the fallback's; cleared once the storage loads again.
-    /// Until then no reload settles: it applied the fallback, not the last load.
+    /// Why the start took the fallback.
     left: Option<&'static str>,
 }
 
@@ -104,7 +101,7 @@ impl Stored {
         }
     }
 
-    /// Marks `documents` as the storage's fallback, taken because the newest failed as `left`.
+    /// Marks `documents` as the storage's fallback.
     pub(crate) const fn fell_back(mut self, left: Option<&'static str>) -> Self {
         self.left = left;
         self
@@ -140,7 +137,6 @@ impl Stored {
         if self.load != Load::Current
             && let Some(storage) = &self.storage
         {
-            self.left = None;
             let loaded = storage.load().await;
             self.load = if loaded.is_ok() { Load::Current } else { Load::Failed };
             self.documents = loaded?;
@@ -148,30 +144,21 @@ impl Stored {
         Ok(self.documents.clone())
     }
 
-    /// Tells the storage how the start ended once the transport listens; `broken`: ids of the broken sources.
+    /// `broken`: ids of the broken sources. On the fallback, no reload settles until the next change.
     pub(crate) fn started(&mut self, broken: Vec<String>) {
-        let Some(kind) = self.left else {
-            self.settled(&ReloadOutcome::Applied {
-                pending_restart: Vec::new(),
+        let pending_restart = Vec::new();
+        self.settled(&match self.left {
+            Some(kind) => ReloadOutcome::Refused { kind, pending_restart },
+            None => ReloadOutcome::Applied {
+                pending_restart,
                 broken,
-            });
-            return;
-        };
-        if self.unsettled
-            && let Some(storage) = &self.storage
-        {
-            storage.settled(&ReloadOutcome::Refused {
-                kind,
-                pending_restart: Vec::new(),
-            });
-        }
+            },
+        });
+        self.unsettled = false;
     }
 
     /// Tells the storage how its last load ended, until it applies.
     pub(crate) fn settled(&mut self, outcome: &ReloadOutcome) {
-        if self.left.is_some() {
-            return;
-        }
         if self.unsettled
             && let Some(storage) = &self.storage
         {
@@ -182,15 +169,16 @@ impl Stored {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use dbmcp_config::Document;
     use futures_util::FutureExt as _;
 
     use super::{BoxFuture, Storage, Stored};
     use crate::ReloadOutcome;
+    use crate::reload::tests::APPLIED;
 
     /// Counts its `changed` calls.
     #[derive(Debug, Default)]
@@ -207,11 +195,10 @@ mod tests {
         }
     }
 
-    /// Records each settle.
     #[derive(Debug, Default)]
-    struct Settles(Arc<std::sync::Mutex<Vec<ReloadOutcome>>>);
+    pub(crate) struct Recording(pub(crate) Arc<Mutex<Vec<ReloadOutcome>>>);
 
-    impl Storage for Settles {
+    impl Storage for Recording {
         fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
             Box::pin(async { Ok(Vec::new()) })
         }
@@ -227,27 +214,24 @@ mod tests {
 
     #[test]
     fn a_start_on_the_fallback_settles_as_refused_until_a_load_applies() {
-        let storage = Settles::default();
+        let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
         let mut stored = Stored::new(Some(Box::new(storage)), Vec::new()).fell_back(Some("load"));
-        let applied = ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: Vec::new(),
-        };
 
         stored.started(Vec::new());
-        // A reload of the config files applies the fallback, not the newest documents.
-        stored.settled(&applied);
+        stored.settled(&APPLIED);
+        // What `changed` sets.
+        stored.unsettled = true;
         stored.load = super::Load::Due;
         stored.documents().now_or_never().expect("ready").expect("loads");
-        stored.settled(&applied);
-        stored.settled(&applied);
+        stored.settled(&APPLIED);
+        stored.settled(&APPLIED);
 
         let refused = ReloadOutcome::Refused {
             kind: "load",
             pending_restart: Vec::new(),
         };
-        assert_eq!(*settled.lock().expect("settled lock"), [refused, applied]);
+        assert_eq!(*settled.lock().expect("settled lock"), [refused, APPLIED]);
     }
 
     #[test]

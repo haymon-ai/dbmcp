@@ -8,9 +8,9 @@
 //! The loop runs each step inside `catch_unwind`. A step changes its state
 //! only once it is done. A failed or panicked start step ends the process
 //! [`Failed`], answered once. Before the sources build, the first such failure
-//! starts again once on the storage's fallback, if it has one ([`Retry`]); if
-//! that fails too before the sources build, the first failure is answered. A panicked live step leaves
-//! the step it began in, and what serves still drains and closes in order. A reload runs inside
+//! starts again once on the storage's fallback ([`Retry`]); if that fails too,
+//! the first failure is answered. A panicked live step leaves the step it began
+//! in, and what serves still drains and closes in order. A reload runs inside
 //! its step, raced against the stop signal and the transport's end, so neither
 //! waits for it; either drops it.
 #![warn(clippy::wildcard_enum_match_arm)]
@@ -85,15 +85,14 @@ type Signal = Pin<Box<dyn Future<Output = ()> + Send>>;
 ///
 /// Why it failed, already answered once on stderr and to a waiting stdio client.
 pub(crate) async fn run(app: &mut App, options: LoadOptions) -> Result<(), ErrorKind> {
-    let loading = Starting::Loading(Box::new(options.clone()), None);
-    drive(app, State::Starting(loading), Retry::new(Some(options))).await
+    drive(app, State::Starting(Starting::Loading(Box::new(options)))).await
 }
 
 /// Like [`run`], from the build step.
 #[cfg(test)]
 async fn serve(app: &mut App, start: Start, seed: Seed) -> Result<(), ErrorKind> {
     let building = Starting::Building(Box::new(start), Box::new(seed), Contributions::default());
-    drive(app, State::Starting(building), Retry::new(None)).await
+    drive(app, State::Starting(building)).await
 }
 
 /// What the start load read for [`build`] alone; it never reaches the [`Reloader`].
@@ -243,7 +242,11 @@ async fn transport(
 }
 
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
-async fn drive(app: &mut App, mut state: State, mut retry: Retry) -> Result<(), ErrorKind> {
+async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
+    let mut retry = match &state {
+        State::Starting(Starting::Loading(options)) if app.storage.is_some() => Retry::Ready((**options).clone()),
+        State::Starting(_) | State::Live(_) | State::Ended(_) => Retry::Spent,
+    };
     loop {
         let (phase, conditions) = state.status();
         phase::publish(&app.status, phase, conditions);
@@ -252,8 +255,11 @@ async fn drive(app: &mut App, mut state: State, mut retry: Retry) -> Result<(), 
         state = match state {
             State::Starting(starting) => {
                 let reached = starting.stage();
-                let falls_back = starting.falls_back();
-                let advanced = AssertUnwindSafe(starting.advance(app))
+                let falls_back = !matches!(reached, Stage::Building(_));
+                if !falls_back {
+                    retry = Retry::Spent;
+                }
+                let advanced = AssertUnwindSafe(starting.advance(app, retry.left()))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
@@ -297,8 +303,7 @@ enum State {
 /// No signal handler exists before [`Building`](Self::Building) installs the
 /// stop signal, so until then a signal takes the OS default.
 enum Starting {
-    /// With why the newest stored documents failed, once `options` hold the storage's fallback.
-    Loading(Box<LoadOptions>, Option<&'static str>),
+    Loading(Box<LoadOptions>),
     Initialising(Box<Initialise>),
     Building(Box<Start>, Box<Seed>, Contributions),
 }
@@ -376,7 +381,7 @@ impl State {
 impl Starting {
     const fn name(&self) -> &'static str {
         match self {
-            Self::Loading(..) => "loading",
+            Self::Loading(_) => "loading",
             Self::Initialising(_) => "initialising",
             Self::Building(..) => "building",
         }
@@ -384,22 +389,16 @@ impl Starting {
 
     fn stage(&self) -> Stage {
         match self {
-            Self::Loading(options, _) => Stage::loading(&options.environment),
+            Self::Loading(options) => Stage::loading(&options.environment),
             Self::Initialising(init) => Stage::Loaded(init.transport()),
             Self::Building(start, ..) => Stage::Building(start.live.borrow().clone()),
         }
     }
 
-    /// Whether a failure here may start again on the storage's fallback: not once the sources build.
-    const fn falls_back(&self) -> bool {
-        matches!(self, Self::Loading(..) | Self::Initialising(_))
-    }
-
-    async fn advance(self, app: &mut App) -> Result<State, ErrorKind> {
+    /// `left`: why the newest stored documents failed, once `Loading` holds the fallback.
+    async fn advance(self, app: &mut App, left: Option<&'static str>) -> Result<State, ErrorKind> {
         Ok(match self {
-            Self::Loading(options, left) => {
-                State::Starting(Self::Initialising(Box::new(app.load(*options, left).await?)))
-            }
+            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options, left).await?))),
             Self::Initialising(init) => {
                 let (start, seed, contributions) = app.initialise(*init).await?;
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
@@ -416,35 +415,39 @@ impl Starting {
 }
 
 /// One more start on the storage's fallback after the newest documents failed.
-struct Retry {
-    /// The start's options; `None` once the fallback was asked for, or for a start that never loads.
-    options: Option<LoadOptions>,
+enum Retry {
+    /// The start's options, before any failure.
+    Ready(LoadOptions),
     /// The newest documents' failure, answered if the fallback fails too.
-    first: Option<(ErrorKind, Stage)>,
+    Retrying(ErrorKind, Stage),
+    Spent,
 }
 
 impl Retry {
-    const fn new(options: Option<LoadOptions>) -> Self {
-        Self { options, first: None }
+    fn left(&self) -> Option<&'static str> {
+        match self {
+            Self::Retrying(error, _) => Some(left(error)),
+            Self::Ready(_) | Self::Spent => None,
+        }
     }
 
     /// The state after a start step failed with `error` at `stage`.
     async fn after(&mut self, app: &App, error: ErrorKind, stage: Stage) -> State {
-        if let Some((first, stage)) = self.first.take() {
-            warn!(left = left(&error), "the storage's fallback failed to start too");
-            return State::Ended(End::failed(first, stage));
+        match std::mem::replace(self, Self::Spent) {
+            Self::Ready(mut options) => {
+                if let Some(documents) = app.fallback().await {
+                    options.documents = documents;
+                    *self = Self::Retrying(error, stage);
+                    return State::Starting(Starting::Loading(Box::new(options)));
+                }
+            }
+            Self::Retrying(first, first_stage) => {
+                warn!(left = left(&error), "the storage's fallback failed to start too");
+                return State::Ended(End::failed(first, first_stage));
+            }
+            Self::Spent => {}
         }
-        let fallback = match self.options.take() {
-            Some(options) => app.fallback().await.map(|documents| (options, documents)),
-            None => None,
-        };
-        let Some((mut options, documents)) = fallback else {
-            return State::Ended(End::failed(error, stage));
-        };
-        options.documents = documents;
-        let left = left(&error);
-        self.first = Some((error, stage));
-        State::Starting(Starting::Loading(Box::new(options), Some(left)))
+        State::Ended(End::failed(error, stage))
     }
 }
 
@@ -734,7 +737,7 @@ fn live(reloader: Reloader, transport: Option<JoinHandle<Served>>, stop: &Cancel
 #[cfg(test)]
 pub(crate) async fn watch(reloader: Reloader, stop: CancellationToken) {
     let mut app = App::new("dbmcp", "0.0.0");
-    drive(&mut app, State::Live(live(reloader, None, &stop)), Retry::new(None))
+    drive(&mut app, State::Live(live(reloader, None, &stop)))
         .await
         .expect("a stop ends cleanly");
 }
@@ -769,6 +772,7 @@ fn exit_reason(error: Option<&ErrorKind>) -> ExitReason {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -778,7 +782,9 @@ mod tests {
 
     use super::{Seed, Spare};
     use crate::ReloadOutcome;
+    use crate::reload::tests::APPLIED;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
+    use crate::storage::tests::Recording;
     use crate::storage::{BoxFuture, Storage};
 
     impl Seed {
@@ -1326,23 +1332,6 @@ mod tests {
         assert_counted(&body, "0");
     }
 
-    #[derive(Debug, Default)]
-    struct Recording(Arc<Mutex<Vec<ReloadOutcome>>>);
-
-    impl Storage for Recording {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            Box::pin(async { Ok(Vec::new()) })
-        }
-
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            Box::pin(std::future::pending())
-        }
-
-        fn settled(&self, outcome: &ReloadOutcome) {
-            self.0.lock().expect("settled lock").push(outcome.clone());
-        }
-    }
-
     #[tokio::test]
     async fn a_start_that_built_its_sources_settles_the_storage_as_applied() {
         let storage = Recording::default();
@@ -1359,11 +1348,7 @@ mod tests {
         }
         serving.abort();
 
-        let applied = ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: Vec::new(),
-        };
-        assert_eq!(*settled.lock().expect("settled lock"), [applied]);
+        assert_eq!(*settled.lock().expect("settled lock"), [APPLIED]);
     }
 
     #[tokio::test]
@@ -1422,7 +1407,7 @@ mod tests {
     struct Fallback {
         newest: Result<&'static str, &'static str>,
         older: Option<&'static str>,
-        calls: Arc<std::sync::atomic::AtomicUsize>,
+        calls: Arc<AtomicUsize>,
         settled: Arc<Mutex<Vec<ReloadOutcome>>>,
     }
 
@@ -1434,14 +1419,6 @@ mod tests {
                 calls: Arc::default(),
                 settled: Arc::default(),
             }
-        }
-
-        fn calls(&self) -> Arc<std::sync::atomic::AtomicUsize> {
-            Arc::clone(&self.calls)
-        }
-
-        fn settled(&self) -> Arc<Mutex<Vec<ReloadOutcome>>> {
-            Arc::clone(&self.settled)
         }
     }
 
@@ -1463,7 +1440,7 @@ mod tests {
         }
 
         fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.calls.fetch_add(1, Ordering::Relaxed);
             let older = self.older.map(|text| vec![Document::new("stored.yaml", text)]);
             Box::pin(async move { older })
         }
@@ -1478,16 +1455,29 @@ mod tests {
 
     /// Refuses its `init` while `picky` is `true`; counts its `init` calls.
     #[derive(Debug, Default)]
-    struct Picky(Arc<std::sync::atomic::AtomicUsize>);
+    struct Picky(Arc<AtomicUsize>);
 
     impl crate::Extension for Picky {
         type Config = PickySections;
 
         async fn init(&mut self, init: crate::ExtensionInit<PickySections>, _: &mut crate::Hub) -> Result<(), String> {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.0.fetch_add(1, Ordering::Relaxed);
             if init.config.picky == Some(true) {
                 return Err("picky: refused".to_owned());
             }
+            Ok(())
+        }
+    }
+
+    /// Counts its `init` calls.
+    #[derive(Debug, Default)]
+    struct Witness(Arc<AtomicUsize>);
+
+    impl crate::Extension for Witness {
+        type Config = ();
+
+        async fn init(&mut self, _: crate::ExtensionInit<()>, _: &mut crate::Hub) -> Result<(), String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
     }
@@ -1521,7 +1511,7 @@ mod tests {
         settled.lock().expect("settled lock").clone()
     }
 
-    fn left(kind: &'static str) -> ReloadOutcome {
+    fn refused(kind: &'static str) -> ReloadOutcome {
         ReloadOutcome::Refused {
             kind,
             pending_restart: Vec::new(),
@@ -1533,28 +1523,28 @@ mod tests {
     #[tokio::test]
     async fn a_newest_config_that_fails_to_load_starts_on_the_fallback() {
         let storage = Fallback::new(Ok("database: [\n"), Some(VALID));
-        let (calls, settled) = (storage.calls(), storage.settled());
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
 
         let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
 
-        assert_eq!(outcomes, [left("load")], "the fallback is not taken for the newest");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(outcomes, [refused("load")]);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
     async fn a_failed_storage_load_starts_on_the_fallback() {
         let storage = Fallback::new(Err("store unreachable"), Some(VALID));
-        let settled = storage.settled();
+        let settled = Arc::clone(&storage.settled);
 
         let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
 
-        assert_eq!(outcomes, [left("storage")]);
+        assert_eq!(outcomes, [refused("storage")]);
     }
 
     #[tokio::test]
     async fn a_refused_init_starts_every_extension_again_on_the_fallback() {
         let storage = Fallback::new(Ok("picky: true\n"), Some("picky: false\n"));
-        let settled = storage.settled();
+        let settled = Arc::clone(&storage.settled);
         let (first, picky) = (Witness::default(), Picky::default());
         let (first_inits, picky_inits) = (Arc::clone(&first.0), Arc::clone(&picky.0));
         let app = crate::App::new("dbmcp", "0.0.0")
@@ -1564,42 +1554,25 @@ mod tests {
 
         let outcomes = settles(app, &settled).await;
 
-        assert_eq!(outcomes, [left("extension")]);
-        assert_eq!(first_inits.load(std::sync::atomic::Ordering::Relaxed), 2);
-        assert_eq!(picky_inits.load(std::sync::atomic::Ordering::Relaxed), 2);
-    }
-
-    /// A second extension type that only counts its `init` calls.
-    #[derive(Debug, Default)]
-    struct Witness(Arc<std::sync::atomic::AtomicUsize>);
-
-    impl crate::Extension for Witness {
-        type Config = ();
-
-        async fn init(&mut self, _: crate::ExtensionInit<()>, _: &mut crate::Hub) -> Result<(), String> {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(())
-        }
+        assert_eq!(outcomes, [refused("extension")]);
+        assert_eq!(first_inits.load(Ordering::Relaxed), 2);
+        assert_eq!(picky_inits.load(Ordering::Relaxed), 2);
     }
 
     #[tokio::test]
     async fn a_newest_config_that_serves_settles_as_applied_without_the_fallback() {
         let storage = Fallback::new(Ok(VALID), Some(VALID));
-        let (calls, settled) = (storage.calls(), storage.settled());
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
 
         let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
 
-        let applied = ReloadOutcome::Applied {
-            pending_restart: Vec::new(),
-            broken: Vec::new(),
-        };
-        assert_eq!(outcomes, [applied]);
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(outcomes, [APPLIED]);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     /// Runs `app` until its start fails.
-    async fn fails(mut app: crate::App, options: dbmcp_config::LoadOptions) -> crate::error::ErrorKind {
-        tokio::time::timeout(Duration::from_secs(10), super::run(&mut app, options))
+    async fn fails(app: &mut crate::App, options: dbmcp_config::LoadOptions) -> crate::error::ErrorKind {
+        tokio::time::timeout(Duration::from_secs(10), super::run(app, options))
             .await
             .expect("fails before serving")
             .expect_err("the start fails")
@@ -1608,31 +1581,28 @@ mod tests {
     #[tokio::test]
     async fn a_start_without_a_fallback_fails_with_the_newest_failure() {
         let storage = Fallback::new(Err("store unreachable"), None);
-        let calls = storage.calls();
+        let calls = Arc::clone(&storage.calls);
 
-        let error = fails(crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(0)).await;
+        let error = fails(&mut crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(0)).await;
 
         assert!(matches!(&error, crate::error::ErrorKind::Storage(_)), "{error:?}");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
     async fn a_failing_fallback_fails_the_start_with_the_first_failure() {
         let storage = Fallback::new(Err("store unreachable"), Some("database: [\n"));
-        let (calls, settled) = (storage.calls(), storage.settled());
+        let (calls, settled) = (Arc::clone(&storage.calls), Arc::clone(&storage.settled));
         let mut app = crate::App::new("dbmcp", "0.0.0").storage(storage);
         let status = app.status.subscribe();
 
-        let error = tokio::time::timeout(Duration::from_secs(10), super::run(&mut app, http_options(0)))
-            .await
-            .expect("fails before serving")
-            .expect_err("the start fails");
+        let error = fails(&mut app, http_options(0)).await;
 
         assert!(
             matches!(&error, crate::error::ErrorKind::Storage(reason) if reason == "store unreachable"),
             "{error:?}"
         );
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(settled.lock().expect("settled lock").is_empty());
         assert_eq!(status.borrow().phase(), crate::phase::Phase::Failed);
     }
@@ -1642,12 +1612,16 @@ mod tests {
         let taken = std::net::TcpListener::bind((dbmcp_types::http::Config::DEFAULT_HOST, 0)).expect("a free port");
         let port = taken.local_addr().expect("bound").port();
         let storage = Fallback::new(Ok(VALID), Some(VALID));
-        let calls = storage.calls();
+        let calls = Arc::clone(&storage.calls);
 
-        let error = fails(crate::App::new("dbmcp", "0.0.0").storage(storage), http_options(port)).await;
+        let error = fails(
+            &mut crate::App::new("dbmcp", "0.0.0").storage(storage),
+            http_options(port),
+        )
+        .await;
 
         assert!(matches!(&error, crate::error::ErrorKind::Bind(_)), "{error:?}");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     /// An in-memory SQLite source behind [`no_credentials`].
@@ -1743,7 +1717,7 @@ mod tests {
         use tokio_util::sync::CancellationToken;
         use tower::ServiceExt as _;
 
-        use super::super::{End, Live, Retry, Served, State, Step, drive};
+        use super::super::{End, Live, Served, State, Step, drive};
         use super::{http_start, no_credentials, sqlite};
         use crate::answer::Stage;
         use crate::contributions::{Contributions, contribution};
@@ -2045,12 +2019,9 @@ mod tests {
 
         async fn drive_to_end(live: Box<Live>) -> Result<(), ErrorKind> {
             let mut app = crate::App::new("dbmcp", "0.0.0");
-            tokio::time::timeout(
-                Duration::from_secs(20),
-                drive(&mut app, State::Live(live), Retry::new(None)),
-            )
-            .await
-            .expect("the loop ends")
+            tokio::time::timeout(Duration::from_secs(20), drive(&mut app, State::Live(live)))
+                .await
+                .expect("the loop ends")
         }
 
         #[tokio::test(start_paused = true)]
@@ -2394,7 +2365,7 @@ mod tests {
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
             let state = State::Live(super::super::live(reloader, None, &stop));
-            let running = tokio::spawn(async move { drive(&mut app, state, Retry::new(None)).await });
+            let running = tokio::spawn(async move { drive(&mut app, state).await });
 
             tokio::time::timeout(Duration::from_secs(5), loading.notified())
                 .await
@@ -2462,12 +2433,9 @@ mod tests {
             let mut app = crate::App::new("dbmcp", "0.0.0");
             let seen = app.status.subscribe();
 
-            let ended = tokio::time::timeout(
-                Duration::from_secs(10),
-                drive(&mut app, State::Live(live), Retry::new(None)),
-            )
-            .await
-            .expect("the loop ends once the reload panicked");
+            let ended = tokio::time::timeout(Duration::from_secs(10), drive(&mut app, State::Live(live)))
+                .await
+                .expect("the loop ends once the reload panicked");
 
             assert!(
                 applied.load(Ordering::SeqCst),
@@ -2489,7 +2457,7 @@ mod tests {
                 let (live, _stop) = live(Some(transport)).await;
                 let mut app = crate::App::new("dbmcp", "0.0.0");
                 let mut seen = app.status.subscribe();
-                let running = tokio::spawn(async move { drive(&mut app, State::Live(live), Retry::new(None)).await });
+                let running = tokio::spawn(async move { drive(&mut app, State::Live(live)).await });
 
                 seen.wait_for(|status| status.phase().serves()).await.expect("serves");
                 end.send(result).expect("the transport waits");

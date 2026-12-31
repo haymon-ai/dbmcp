@@ -631,7 +631,7 @@ pub(crate) mod tests {
     use crate::sources::tests::{call, http_config, keys, tools};
     use crate::storage::{BoxFuture, Storage, Stored};
 
-    const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
+    pub(crate) const APPLIED: ReloadOutcome = ReloadOutcome::Applied {
         pending_restart: Vec::new(),
         broken: Vec::new(),
     };
