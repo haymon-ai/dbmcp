@@ -40,8 +40,7 @@ pub(crate) fn database(config: &database::Config) -> Result<(), Vec<Diagnostic>>
             if let Some(path) = path
                 && !std::path::Path::new(path).exists()
             {
-                errors
-                    .push(Diagnostic::new(ConfigError::FileNotFound(setting.path, path.clone())).involving(&[setting]));
+                errors.push(Diagnostic::new(ConfigError::FileNotFound(setting.path)).involving(&[setting]));
             }
         }
     }
@@ -120,8 +119,7 @@ pub(crate) mod tests {
         let errors = super::database(&config).expect_err("missing ssl ca must fail");
         assert!(errors.iter().any(|e| matches!(
             &e.error,
-            ConfigError::FileNotFound(name, path)
-                if *name == "database.ssl_ca" && path == "/nonexistent/ca.pem"
+            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
         )));
     }
 
@@ -136,9 +134,9 @@ pub(crate) mod tests {
         };
         let errors = super::database(&config).expect_err("three missing files must fail");
         assert_eq!(errors.len(), 3);
-        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca");
-        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_cert");
-        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name, _) if *name == "database.ssl_key");
+        assert_matches!(&errors[0].error, ConfigError::FileNotFound(name) if *name == "database.ssl_ca");
+        assert_matches!(&errors[1].error, ConfigError::FileNotFound(name) if *name == "database.ssl_cert");
+        assert_matches!(&errors[2].error, ConfigError::FileNotFound(name) if *name == "database.ssl_key");
     }
 
     #[test]
@@ -168,7 +166,7 @@ pub(crate) mod tests {
         );
         assert!(errors.iter().any(|e| matches!(
             &e.error,
-            ConfigError::FileNotFound(name, _) if *name == "database.ssl_ca"
+            ConfigError::FileNotFound(name) if *name == "database.ssl_ca"
         )));
     }
 }

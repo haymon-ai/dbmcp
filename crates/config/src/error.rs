@@ -29,8 +29,9 @@ pub enum ConfigError {
     )]
     HostOverridden,
 
-    #[error("{0}: file not found: {1}")]
-    FileNotFound(&'static str, String),
+    /// Names only the setting: the path can hold the value of a variable.
+    #[error("{0}: file not found")]
+    FileNotFound(&'static str),
 
     #[error("{0} must not be empty when set")]
     EmptyList(&'static str),

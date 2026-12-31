@@ -633,6 +633,39 @@ mod tests {
     }
 
     #[test]
+    fn a_path_from_a_variable_stays_out_of_every_reason() {
+        let fixture = Fixture::new().env("HIDDEN", "s3cret-dir");
+        let path = "${HIDDEN}/gone";
+        let ssh = |key: &str, value: &str| {
+            let mut ssh = json!({"host": "bastion", "user": "ops", "password": "pw"});
+            ssh[key] = value.into();
+            json!({ "ssh": ssh })
+        };
+        for (setting, entry) in [
+            ("database.ssl_ca", json!({"database": {"ssl": true, "ssl_ca": path}})),
+            (
+                "database.ssl_cert",
+                json!({"database": {"ssl": true, "ssl_cert": path}}),
+            ),
+            ("database.ssl_key", json!({"database": {"ssl": true, "ssl_key": path}})),
+            ("ssh.key", ssh("key", path)),
+        ] {
+            assert_eq!(
+                fixture.check(&entry).expect_err("missing file"),
+                format!("{setting}: file not found"),
+            );
+        }
+        for entry in [
+            json!({"database": {"backend": "sqlite", "name": path}}),
+            ssh("known_hosts", path),
+        ] {
+            if let Err(reasons) = fixture.check(&entry) {
+                assert!(!reasons.contains("s3cret"), "{reasons}");
+            }
+        }
+    }
+
+    #[test]
     fn an_entry_takes_the_loaded_model() {
         let fixture = Fixture::new().config("dbmcp.yaml", "privacy:\n  mode: none\n  model: models/ner\n");
         let (source, _) = fixture.check(&json!({})).expect("valid");
