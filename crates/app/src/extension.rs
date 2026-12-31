@@ -80,9 +80,8 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// `init` once more on the fallback's config instead. Nothing stops what the
     /// first `init` started, so keep it in `self` and reuse or end it there.
     ///
-    /// Check section values in [`Configuration::validate`] instead, and rules
-    /// that read the dbmcp config in [`Configuration::validate_with`]: `--check`,
-    /// a draft check and a hotreload never run `init`.
+    /// Check sections in [`Configuration::validate`] or [`Configuration::validate_with`]
+    /// instead: `--check`, a draft check and a hotreload never run `init`.
     ///
     /// # Errors
     ///
@@ -208,7 +207,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
-/// Checks one extension's sections against the dbmcp config; `Ok(true)` if they authenticate, else a value-free reason.
+/// Checks one extension's sections; `Ok(true)` if they authenticate, else a value-free reason.
 pub(crate) type Checker = fn(&Sections, &Config) -> Result<bool, String>;
 
 /// The app's object-safe view of an [`Extension`].

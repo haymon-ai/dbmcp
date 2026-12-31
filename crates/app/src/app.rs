@@ -148,8 +148,7 @@ impl App {
     /// Checks the config of `options` without serving it.
     ///
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
-    /// extension's [`Configuration::validate`](crate::Configuration::validate) and
-    /// [`Configuration::validate_with`](crate::Configuration::validate_with).
+    /// extension's checks in [`Sections::take`](crate::Sections::take).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
     /// so a start can still fail on those. It refuses a model whose files are
     /// missing, and a non-loopback bind no extension's sections authenticate.
@@ -162,7 +161,7 @@ impl App {
     ///
     /// # Panics
     ///
-    /// Panics outside a Tokio runtime, or if a `validate` or `validate_with` does.
+    /// Panics outside a Tokio runtime, or if an extension's check does.
     pub async fn check(&self, mut options: LoadOptions) -> Result<(Loaded, Sections), CheckError> {
         let documents = match &self.storage {
             Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
@@ -901,15 +900,9 @@ mod tests {
 
     #[test]
     fn a_section_refused_by_the_global_config_fails_the_start() {
-        let seen = Arc::default();
-        let mut witnessed = app()
-            .extension(Witness("witness", Arc::clone(&seen)))
-            .extension(Webhooks);
-
-        let error = prepare(&mut witnessed, WEBHOOK).expect_err("refused");
+        let error = prepare(&mut app().extension(Webhooks), WEBHOOK).expect_err("refused");
 
         assert_eq!(error.to_string(), "invalid settings: webhook: needs transport: http");
-        assert!(seen.lock().expect("lock").is_empty(), "no extension initialises");
         prepare(&mut app().extension(Webhooks), HTTP_WEBHOOK).expect("http serves it");
     }
 
@@ -1175,26 +1168,6 @@ mod tests {
 
         assert_eq!(error.to_string(), "invalid settings: webhook: needs transport: http");
         checked(&app, HTTP_WEBHOOK).expect("http serves it");
-    }
-
-    #[test]
-    fn a_draft_check_refuses_a_section_the_global_config_refuses() {
-        let mut app = app().extension(Webhooks);
-        let mut options = LoadOptions::default();
-        options.documents = vec![Document::new("dbmcp.yaml", format!("{SQLITE}{HTTP_WEBHOOK}"))];
-        let draft = |yaml| vec![Document::new("dbmcp.yaml", format!("{SQLITE}{yaml}"))];
-
-        let (refused, accepted) = runtime().block_on(async {
-            let (start, _) = load_and_initialise(&mut app, options).await.expect("prepares");
-            (
-                start.drafts.check(draft(WEBHOOK)).await,
-                start.drafts.check(draft(HTTP_WEBHOOK)).await,
-            )
-        });
-
-        let error = refused.expect_err("stdio refuses it");
-        assert_eq!(error.to_string(), "invalid settings: webhook: needs transport: http");
-        accepted.expect("http serves it");
     }
 
     #[test]

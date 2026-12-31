@@ -104,9 +104,8 @@ impl Drafts {
     ///
     /// # Panics
     ///
-    /// Panics outside a Tokio runtime, or if an extension's
-    /// [`Configuration::validate`](crate::Configuration::validate) or
-    /// [`Configuration::validate_with`](crate::Configuration::validate_with) does.
+    /// Panics outside a Tokio runtime, or if an extension's check in
+    /// [`Sections::take`](crate::Sections::take) does.
     pub async fn check(&self, documents: Vec<Document>) -> Result<(Loaded, Sections), CheckError> {
         self.checked(documents, Stage::Check).await
     }
