@@ -898,7 +898,8 @@ mod tests {
             hotreload: storage.is_some(),
         };
         Start {
-            stored: Stored::new(storage, Vec::new()),
+            // No revision yet, so the storage's first read is a change.
+            stored: Stored::new(storage, Vec::new(), None),
             ..Start::for_test(config)
         }
     }
@@ -911,8 +912,12 @@ mod tests {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn changed(&mut self) -> crate::storage::BoxFuture<'_, bool> {
+        fn revision(&self) -> crate::storage::BoxFuture<'_, Result<i64, String>> {
             Box::pin(async { panic!("the storage broke") })
+        }
+
+        fn woken(&self) -> crate::storage::BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
         }
     }
 
@@ -1028,7 +1033,11 @@ mod tests {
             Box::pin(async { panic!("the storage broke") })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
     }
@@ -1042,7 +1051,11 @@ mod tests {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
 
@@ -1431,7 +1444,11 @@ mod tests {
             Box::pin(async move { newest })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
 
@@ -2336,7 +2353,6 @@ mod tests {
         #[derive(Debug, Default)]
         struct Hanging {
             loading: Arc<Notify>,
-            changed: bool,
         }
 
         impl Storage for Hanging {
@@ -2345,14 +2361,12 @@ mod tests {
                 Box::pin(std::future::pending())
             }
 
-            fn changed(&mut self) -> BoxFuture<'_, bool> {
-                let first = !std::mem::replace(&mut self.changed, true);
-                Box::pin(async move {
-                    if !first {
-                        std::future::pending::<()>().await;
-                    }
-                    true
-                })
+            fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+                Box::pin(async { Ok(1) })
+            }
+
+            fn woken(&self) -> BoxFuture<'_, ()> {
+                Box::pin(std::future::pending())
             }
         }
 
@@ -2385,7 +2399,6 @@ mod tests {
         /// A storage that changes once to two new sources, then panics as their applied reload settles it.
         #[derive(Debug, Default)]
         struct Settling {
-            changed: bool,
             applied: Arc<AtomicBool>,
         }
 
@@ -2397,14 +2410,12 @@ mod tests {
                 Box::pin(async move { Ok(vec![Document::new("settings", replaced)]) })
             }
 
-            fn changed(&mut self) -> BoxFuture<'_, bool> {
-                let first = !std::mem::replace(&mut self.changed, true);
-                Box::pin(async move {
-                    if !first {
-                        std::future::pending::<()>().await;
-                    }
-                    true
-                })
+            fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+                Box::pin(async { Ok(1) })
+            }
+
+            fn woken(&self) -> BoxFuture<'_, ()> {
+                Box::pin(std::future::pending())
             }
 
             fn settled(&self, outcome: &ReloadOutcome) {

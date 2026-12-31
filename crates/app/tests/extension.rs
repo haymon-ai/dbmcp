@@ -57,14 +57,15 @@ fn build() -> ExitCode {
 /// Config the console edits while the server runs.
 #[derive(Debug)]
 struct Store {
-    edits: watch::Receiver<String>,
-    editor: watch::Sender<String>,
+    /// Each edit, with its revision.
+    edits: watch::Receiver<(i64, String)>,
+    editor: watch::Sender<(i64, String)>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
 }
 
 impl Store {
     fn new(yaml: &str) -> Self {
-        let (editor, edits) = watch::channel(yaml.to_owned());
+        let (editor, edits) = watch::channel((0, yaml.to_owned()));
         Self {
             edits,
             editor,
@@ -75,12 +76,22 @@ impl Store {
 
 impl Storage for Store {
     fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-        let document = Document::new("store.yaml", self.edits.borrow().as_str());
+        let document = Document::new("store.yaml", self.edits.borrow().1.as_str());
         Box::pin(async move { Ok(vec![document]) })
     }
 
-    fn changed(&mut self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { self.edits.changed().await.is_ok() })
+    fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+        let revision = self.edits.borrow().0;
+        Box::pin(async move { Ok(revision) })
+    }
+
+    fn woken(&self) -> BoxFuture<'_, ()> {
+        let mut edits = self.edits.clone();
+        Box::pin(async move {
+            if edits.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        })
     }
 
     fn settled(&self, outcome: &ReloadOutcome) {
@@ -295,7 +306,7 @@ fn text(statement: Option<Statement<'_>>) -> Option<String> {
 
 #[derive(Debug)]
 struct Console {
-    editor: watch::Sender<String>,
+    editor: watch::Sender<(i64, String)>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
     trail: Arc<Trail>,
     running: Option<Arc<ExtensionInit<()>>>,
@@ -347,7 +358,7 @@ impl Extension for Console {
         let edit = move |yaml: String| async move {
             // So the outcome a test waits for is this edit's.
             *unsettled.lock().expect("settled lock") = None;
-            editor.send_replace(yaml);
+            editor.send_modify(|(revision, text)| (*revision, *text) = (*revision + 1, yaml));
             StatusCode::ACCEPTED
         };
         let check = move |yaml: String| async move {

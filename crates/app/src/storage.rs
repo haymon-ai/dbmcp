@@ -4,17 +4,21 @@ use std::fmt::Debug;
 use std::pin::Pin;
 
 use dbmcp_config::Document;
+use tokio::time::Instant;
+use tracing::{info, warn};
 
 use crate::outcome::ReloadOutcome;
+use crate::reload::INTERVAL;
 
 /// A boxed `Send` future, so [`Storage`] stays object safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Where a build keeps YAML that is not in the config files.
 ///
-/// The app loads it once before the first config load and again after each
-/// [`Storage::changed`]; its documents are read after the config files, as
-/// `stored_dir/<name>`.
+/// The app loads it once before the first config load and again after each new
+/// [`Storage::revision`]; its documents are read after the config files, as
+/// `stored_dir/<name>`. The revision is read before each load, so a change made
+/// during a load is seen at the next poll.
 pub trait Storage: Debug + Send + Sync + 'static {
     /// Reads the stored YAML.
     ///
@@ -23,14 +27,22 @@ pub trait Storage: Debug + Send + Sync + 'static {
     /// A value-free reason: the start fails with it, a reload is refused.
     fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>>;
 
-    /// Resolves when the stored YAML may have changed; `false` once it never will again.
+    /// The stored YAML's version; asked every two seconds, so it must be cheap.
     ///
-    /// After `false` the app stops waiting, but may still call [`load`](Self::load) and
-    /// [`settled`](Self::settled). If only the watch broke, reconnect, then return `true`.
+    /// Compared for equality only: any other value, a smaller one too, loads the
+    /// YAML again. A value that never changes never reloads.
     ///
-    /// Must be cancel-safe, as [`tokio::sync::watch::Receiver::changed`] is: the app drops the
-    /// future at every file check, so keep what was seen in `self`.
-    fn changed(&mut self) -> BoxFuture<'_, bool>;
+    /// # Errors
+    ///
+    /// A value-free reason, logged once; the running config keeps serving and the
+    /// next poll asks again. A failure at the start makes the first read a change.
+    fn revision(&self) -> BoxFuture<'_, Result<i64, String>>;
+
+    /// Resolves when a new revision can be read, so it applies at once. Cancel-safe.
+    ///
+    /// Without such a signal, return [`pending`](std::future::pending). A wake
+    /// that brings no new revision is not trusted again before the next poll.
+    fn woken(&self) -> BoxFuture<'_, ()>;
 
     /// How the config from the last [`Storage::load`] ended: at the start once
     /// the transport listens, then after each reload from a new load until one applies.
@@ -53,26 +65,19 @@ pub trait Storage: Debug + Send + Sync + 'static {
     }
 }
 
-/// Each send is a change; dropping the sender ends the changes.
-#[cfg(test)]
-impl Storage for tokio::sync::watch::Receiver<Vec<Document>> {
-    fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-        let documents = self.borrow().clone();
-        Box::pin(async move { Ok(documents) })
-    }
-
-    fn changed(&mut self) -> BoxFuture<'_, bool> {
-        Box::pin(async move { tokio::sync::watch::Receiver::changed(self).await.is_ok() })
-    }
-}
-
 /// The documents outside the config files, and the [`Storage`] they come from.
 pub(crate) struct Stored {
     storage: Option<Box<dyn Storage>>,
     /// The storage's as last loaded, or those the options gave.
     documents: Vec<Document>,
-    /// Whether the storage may still change.
-    changes: bool,
+    /// The revision last seen; `None` until one is read.
+    revision: Option<i64>,
+    /// When the revision is read next without a wake.
+    poll_at: Instant,
+    /// Whether to wait for [`Storage::woken`]; cleared by a wake that brought nothing.
+    wakes: bool,
+    /// The last revision read failed.
+    unreadable: bool,
     load: Load,
     /// The last load has not applied yet.
     unsettled: bool,
@@ -89,12 +94,16 @@ enum Load {
 
 impl Stored {
     /// `documents`: the storage's first load, which has yet to apply, or the options'.
-    pub(crate) fn new(storage: Option<Box<dyn Storage>>, documents: Vec<Document>) -> Self {
+    /// `revision`: the storage's, as read before that load.
+    pub(crate) fn new(storage: Option<Box<dyn Storage>>, documents: Vec<Document>, revision: Option<i64>) -> Self {
         let exists = storage.is_some();
         Self {
             storage,
             documents,
-            changes: exists,
+            revision,
+            poll_at: Instant::now() + INTERVAL,
+            wakes: true,
+            unreadable: false,
             load: Load::Current,
             unsettled: exists,
             left: None,
@@ -115,15 +124,49 @@ impl Stored {
         self.load == Load::Failed
     }
 
-    /// Never resolves once the storage cannot change; cancel-safe.
+    #[cfg(test)]
+    pub(crate) const fn revision(&self) -> Option<i64> {
+        self.revision
+    }
+
+    /// Resolves at a new revision; never without a storage.
+    ///
+    /// Cancel-safe: the poll time and the revision seen are kept in `self`, so a
+    /// drop loses at most one wake or one read.
     pub(crate) async fn changed(&mut self) {
-        if self.changes
-            && let Some(storage) = &mut self.storage
-        {
-            self.changes = storage.changed().await;
-        }
-        if !self.changes {
-            std::future::pending::<()>().await;
+        let Some(storage) = &self.storage else {
+            return std::future::pending().await;
+        };
+        loop {
+            let wakes = self.wakes;
+            let woken = async {
+                if wakes {
+                    storage.woken().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            };
+            let woke = tokio::time::timeout_at(self.poll_at, woken).await.is_ok();
+            let read = storage.revision().await;
+            self.poll_at = Instant::now() + INTERVAL;
+            let changed = match read {
+                Ok(revision) => {
+                    if std::mem::replace(&mut self.unreadable, false) {
+                        info!("the storage revision can be read again");
+                    }
+                    self.revision.replace(revision) != Some(revision)
+                }
+                Err(reason) => {
+                    if !std::mem::replace(&mut self.unreadable, true) {
+                        warn!("the storage revision cannot be read, keeping the running config: {reason}");
+                    }
+                    false
+                }
+            };
+            self.wakes = !woke || changed;
+            if changed {
+                break;
+            }
         }
         self.unsettled = true;
         // A failed load stays one until the next succeeds.
@@ -170,29 +213,103 @@ impl Stored {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use dbmcp_config::Document;
+    use dbmcp_testing::log::Capture;
     use futures_util::FutureExt as _;
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
 
     use super::{BoxFuture, Storage, Stored};
     use crate::ReloadOutcome;
+    use crate::reload::INTERVAL;
     use crate::reload::tests::APPLIED;
 
-    /// Counts its `changed` calls.
-    #[derive(Debug, Default)]
-    struct Ended(Arc<AtomicUsize>);
+    /// A revision that changes with the name or text of any document.
+    pub(crate) fn digest(documents: Option<&[Document]>) -> i64 {
+        let mut hasher = DefaultHasher::new();
+        for document in documents.into_iter().flatten() {
+            (&document.name, &document.text).hash(&mut hasher);
+        }
+        documents.is_some().hash(&mut hasher);
+        i64::from_ne_bytes(hasher.finish().to_ne_bytes())
+    }
 
-    impl Storage for Ended {
+    /// Each send is a change, seen at the next poll.
+    impl Storage for tokio::sync::watch::Receiver<Vec<Document>> {
+        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
+            let documents = self.borrow().clone();
+            Box::pin(async move { Ok(documents) })
+        }
+
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            let revision = digest(Some(&self.borrow()));
+            Box::pin(async move { Ok(revision) })
+        }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    /// Answers `revision` from `now`, counting its reads; `wake` resolves `woken`.
+    #[derive(Debug)]
+    pub(crate) struct Polled {
+        pub(crate) now: Arc<Mutex<Result<i64, String>>>,
+        pub(crate) wake: Arc<Notify>,
+        pub(crate) reads: Arc<AtomicUsize>,
+    }
+
+    impl Polled {
+        pub(crate) fn at(revision: i64) -> Self {
+            Self {
+                now: Arc::new(Mutex::new(Ok(revision))),
+                wake: Arc::default(),
+                reads: Arc::default(),
+            }
+        }
+
+        pub(crate) fn set(&self, revision: Result<i64, String>) {
+            *self.now.lock().expect("revision lock") = revision;
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::Relaxed)
+        }
+
+        fn handle(&self) -> Self {
+            Self {
+                now: Arc::clone(&self.now),
+                wake: Arc::clone(&self.wake),
+                reads: Arc::clone(&self.reads),
+            }
+        }
+    }
+
+    impl Storage for Polled {
         fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
-            self.0.fetch_add(1, Ordering::Relaxed);
-            Box::pin(async { false })
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            let now = self.now.lock().expect("revision lock").clone();
+            Box::pin(async move { now })
         }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
+            Box::pin(self.wake.notified())
+        }
+    }
+
+    /// `storage` at `revision`, as after a start that applied its documents.
+    fn stored(storage: &Polled, revision: Option<i64>) -> Stored {
+        let mut stored = Stored::new(Some(Box::new(storage.handle())), Vec::new(), revision);
+        stored.settled(&APPLIED);
+        stored
     }
 
     #[derive(Debug, Default)]
@@ -203,7 +320,11 @@ pub(crate) mod tests {
             Box::pin(async { Ok(Vec::new()) })
         }
 
-        fn changed(&mut self) -> BoxFuture<'_, bool> {
+        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
+            Box::pin(async { Ok(0) })
+        }
+
+        fn woken(&self) -> BoxFuture<'_, ()> {
             Box::pin(std::future::pending())
         }
 
@@ -216,7 +337,7 @@ pub(crate) mod tests {
     fn a_start_on_the_fallback_settles_as_refused_until_a_load_applies() {
         let storage = Recording::default();
         let settled = Arc::clone(&storage.0);
-        let mut stored = Stored::new(Some(Box::new(storage)), Vec::new()).fell_back(Some("load"));
+        let mut stored = Stored::new(Some(Box::new(storage)), Vec::new(), Some(0)).fell_back(Some("load"));
 
         stored.started(Vec::new());
         stored.settled(&APPLIED);
@@ -234,16 +355,99 @@ pub(crate) mod tests {
         assert_eq!(*settled.lock().expect("settled lock"), [refused, APPLIED]);
     }
 
-    #[test]
-    fn a_storage_that_never_changes_again_is_no_longer_awaited() {
-        let storage = Ended::default();
-        let calls = Arc::clone(&storage.0);
-        let mut stored = Stored::new(Some(Box::new(storage)), Vec::new());
+    #[tokio::test(start_paused = true)]
+    async fn a_new_revision_is_seen_at_the_next_poll() {
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, Some(1));
 
-        for _ in 0..2 {
-            assert!(stored.changed().now_or_never().is_none());
-        }
+        storage.set(Ok(2));
 
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(
+            timeout(INTERVAL / 2, stored.changed()).await.is_err(),
+            "not before the poll"
+        );
+        assert!(timeout(INTERVAL, stored.changed()).await.is_ok(), "at the poll");
+        assert!(timeout(INTERVAL * 3, stored.changed()).await.is_err(), "seen once");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_same_revision_is_no_change() {
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, Some(1));
+
+        assert!(timeout(INTERVAL * 5, stored.changed()).await.is_err());
+
+        assert!(storage.reads() >= 4, "polled each interval: {}", storage.reads());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_smaller_revision_is_a_change() {
+        let storage = Polled::at(5);
+        let mut stored = stored(&storage, Some(5));
+
+        storage.set(Ok(3));
+
+        assert!(timeout(INTERVAL * 2, stored.changed()).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_is_read_at_once() {
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, Some(1));
+
+        storage.set(Ok(2));
+        storage.wake.notify_one();
+
+        assert!(timeout(INTERVAL / 10, stored.changed()).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wake_that_brings_nothing_is_not_trusted_before_the_next_poll() {
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, Some(1));
+
+        storage.wake.notify_one();
+        assert!(timeout(INTERVAL / 2, stored.changed()).await.is_err());
+        assert_eq!(storage.reads(), 1, "the wake is read");
+        storage.wake.notify_one();
+        assert!(timeout(INTERVAL / 4, stored.changed()).await.is_err());
+
+        assert_eq!(storage.reads(), 1, "the second wake waits for the poll");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unreadable_revision_is_logged_once_and_so_is_its_return() {
+        let log = Capture::default();
+        let _logging = log.install();
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, Some(1));
+
+        storage.set(Err("store unreachable".to_owned()));
+        assert!(timeout(INTERVAL * 3, stored.changed()).await.is_err());
+        storage.set(Ok(1));
+        assert!(
+            timeout(INTERVAL * 3, stored.changed()).await.is_err(),
+            "the same revision"
+        );
+
+        let text = log.text();
+        assert_eq!(text.matches("cannot be read").count(), 1, "{text}");
+        assert_eq!(text.matches("store unreachable").count(), 1, "{text}");
+        assert_eq!(text.matches("can be read again").count(), 1, "{text}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_revision_read_is_a_change_when_the_start_read_none() {
+        let storage = Polled::at(1);
+        let mut stored = stored(&storage, None);
+
+        assert!(timeout(INTERVAL * 2, stored.changed()).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_a_storage_nothing_changes() {
+        let mut stored = Stored::new(None, Vec::new(), None);
+
+        assert!(timeout(INTERVAL * 5, stored.changed()).await.is_err());
     }
 }
