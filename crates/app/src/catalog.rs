@@ -10,9 +10,8 @@ use crate::storage::BoxFuture;
 /// Where the served sources come from; see [`App::catalog`](crate::App::catalog).
 ///
 /// If the first snapshot cannot be read, the start fails. Later the last
-/// sources keep serving, and the status is
-/// [degraded](crate::Status::degraded) until a read succeeds. A panic counts
-/// as a failed read. No read has a time limit, so bound any network call.
+/// sources keep serving, and over HTTP `/readyz` fails until a read succeeds.
+/// A panic counts as a failed read. No read has a time limit, so bound any network call.
 ///
 /// Errors must be value-free: they are logged, never sent to a client.
 pub trait Catalog: Send + Sync + 'static {
@@ -92,24 +91,14 @@ pub struct Applied {
     pub broken: BTreeMap<String, String>,
 }
 
-/// When the tunnel and privacy of a [`Catalog`]'s sources are set up.
+/// When the tunnel and privacy of a source are set up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Setup {
-    /// Before the server serves, which reports a bad key early.
+pub(crate) enum Setup {
+    /// Before the server serves, for config sources; reports a bad key early.
     ///
     /// The start fails if there are sources and none can be set up. Later ones are
     /// set up in the background and pinged once; a failure is only logged.
     Start,
-    /// At the source's first call; suits many sources.
+    /// At the source's first call, for a catalog's sources.
     FirstCall,
-}
-
-/// What `/readyz` asks for; see [`App::readiness`](crate::App::readiness).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Readiness {
-    /// Any source's database answers.
-    #[default]
-    AnySource,
-    /// The last read of the [`Catalog`] succeeded, even with no sources.
-    Catalog,
 }

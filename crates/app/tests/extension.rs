@@ -22,9 +22,8 @@ use axum::routing::{get, post, put};
 use dbmcp_app::{
     Announcer, App, Applied, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Catalog, Changes,
     Check, Config, Configuration, Decision, Document, Entries, ExposeSecret as _, Extension, ExtensionInit, Hub,
-    Listed, LoadOptions, Readiness, Reconfigure, Refusal, ReloadOutcome, SecretString, Setup, Snapshot, Source,
-    Statement, Storage, TemplateError, Transport, Verdict, is_reference, parse_yaml, probe_source, substitute,
-    variables,
+    Listed, LoadOptions, Reconfigure, Refusal, ReloadOutcome, SecretString, Snapshot, Source, Statement, Storage,
+    TemplateError, Transport, Verdict, is_reference, parse_yaml, probe_source, substitute, variables,
 };
 use dbmcp_testing::net::free_port;
 use schemars::JsonSchema;
@@ -338,15 +337,16 @@ impl Extension for Console {
             json!({
                 "started": ids(&running.global),
                 "serving": ids(&running.live.borrow()),
-                "reload": running.reloads.borrow().as_ref().map(spell),
-                "phase": running.status.borrow().phase().as_str(),
                 "settled": settled.lock().expect("settled lock").as_ref().map(spell),
                 "trail": *trail.lines.lock().expect("trail lock"),
                 "running": trail.begun.lock().expect("begun lock").len(),
             })
             .to_string()
         };
+        let unsettled = Arc::clone(&self.settled);
         let edit = move |yaml: String| async move {
+            // So the outcome a test waits for is this edit's.
+            *unsettled.lock().expect("settled lock") = None;
             editor.send_replace(yaml);
             StatusCode::ACCEPTED
         };
@@ -370,10 +370,6 @@ impl Extension for Console {
             .route("/console", get(show).put(edit))
             .route("/console/check", post(check))
             .route("/console/probe", post(probe))
-    }
-
-    fn open(&self, router: axum::Router) -> axum::Router {
-        router.route("/metrics", get(|| async { "up 1" }))
     }
 
     async fn close(&self) {
@@ -450,14 +446,13 @@ fn assert_checks_shelf() {
     };
     let good = shelf("database:\n  backend: postgres\n  name: crm\n");
     let bad = shelf("database:\n  backend: oracle\n");
-    let app = App::new("downstream", "1.2.3")
-        .catalog(shelf(""), Setup::FirstCall)
-        .readiness(Readiness::Catalog);
+    let app = App::new("downstream", "1.2.3").catalog(shelf(""));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("runtime builds");
     let entries = runtime
-        .block_on(app.entries(LoadOptions::default()))
+        .block_on(app.check(LoadOptions::default()))
+        .map(|(loaded, _)| loaded.entries)
         .expect("the config is valid");
 
     let listed = good.listed(&entries);
@@ -546,8 +541,8 @@ impl Server {
                 return None;
             }
             // Checks the body too: another process may hold the port.
-            let probe = server.try_send("GET /metrics", None, "", Duration::from_secs(1));
-            if probe == Some((200, "up 1".to_owned())) {
+            let probe = server.try_send("GET /console", Some("jane-token"), "", Duration::from_secs(1));
+            if probe.is_some_and(|(status, body)| status == 200 && body.contains("\"started\"")) {
                 return Some(server);
             }
             assert!(Instant::now() < deadline, "the build did not listen within {TIMEOUT:?}");
@@ -685,7 +680,7 @@ impl Server {
     fn edit(&self, yaml: &str, outcome: &str) -> Value {
         let (status, body) = self.send("PUT /console", Some("jane-token"), yaml);
         assert_eq!(status, 202, "{body}");
-        self.until(outcome, |console| console["reload"] == outcome)
+        self.until(outcome, |console| console["settled"] == outcome)
     }
 }
 
@@ -731,7 +726,6 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(server.call("read", None).0, 401);
     assert_eq!(server.call("read", Some("community-token")).0, 401);
     assert_eq!(server.send("GET /console", None, "").0, 401);
-    assert_eq!(server.send("GET /metrics", None, ""), (200, "up 1".to_owned()));
 
     // The stored source serves, and the trail names the caller.
     server.assert_reads("read");
@@ -740,8 +734,6 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
         json!({
             "started": ["sales"],
             "serving": ["sales"],
-            "reload": null,
-            "phase": "serving",
             "settled": "applied []",
             "trail": ["- refused", "- refused", "- refused", "jane sales read ok granted access.jane [SELECT 1 AS one]"],
             "running": 0,

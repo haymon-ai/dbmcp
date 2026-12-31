@@ -13,7 +13,6 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
-use crate::catalog::Readiness;
 use crate::error::ErrorKind;
 use crate::follower::{Feed, Followed, Follower};
 use crate::metrics::Metrics;
@@ -81,10 +80,10 @@ impl Fleet {
     }
 
     /// What `/readyz` answers from, if not from a ping.
-    pub(crate) fn readable(&self, readiness: Readiness) -> Option<watch::Receiver<Followed>> {
-        match (&self.0, readiness) {
-            (Kind::Catalog(catalogued), Readiness::Catalog) => Some(catalogued.followed.clone()),
-            (Kind::Config(_), _) | (Kind::Catalog(_), Readiness::AnySource) => None,
+    pub(crate) fn readable(&self) -> Option<watch::Receiver<Followed>> {
+        match &self.0 {
+            Kind::Catalog(catalogued) => Some(catalogued.followed.clone()),
+            Kind::Config(_) => None,
         }
     }
 

@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dbmcp_app::{App, Applied, BoxFuture, Catalog, Changes, Document, Entries, Listed, LoadOptions, Setup, Snapshot};
+use dbmcp_app::{App, Applied, BoxFuture, Catalog, Changes, Document, Entries, Listed, LoadOptions, Snapshot};
 use dbmcp_testing::env;
 use dbmcp_testing::net::{free_port, is_free};
 use serde_json::{Value, json};
@@ -90,7 +90,7 @@ struct Served {
 }
 
 impl Served {
-    async fn new(start: Vec<Entry>, setup: Setup) -> Self {
+    async fn new(start: Vec<Entry>) -> Self {
         let store = Store(Arc::new(Shared {
             start,
             next: Mutex::default(),
@@ -103,7 +103,7 @@ impl Served {
             "app.yaml",
             format!("transport: http\nhttp:\n  port: {port}\n"),
         )];
-        let app = App::new("catalog-test", "0.0.0").catalog(store.clone(), setup);
+        let app = App::new("catalog-test", "0.0.0").catalog(store.clone());
         std::thread::spawn(move || app.run_with(options));
 
         let listening = async {
@@ -224,7 +224,7 @@ pub async fn assert_follows_changes() {
         ssh["local_port"] = json!(port);
         port
     });
-    let served = Served::new(vec![entry("1", "app", settings)], Setup::FirstCall).await;
+    let served = Served::new(vec![entry("1", "app", settings)]).await;
     assert_eq!(served.prefixes().await, [""]);
     let user = served.value("read", "SELECT name AS v FROM users WHERE id = 1").await;
     assert_eq!(user, "Alice Johnson");
@@ -269,7 +269,7 @@ pub async fn assert_follows_changes() {
 /// A call to the silent source does not block the others.
 pub async fn assert_outlives_a_silent_host() {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a free port");
-    let served = Served::new(vec![entry("1", "app", seeded("app"))], Setup::Start).await;
+    let served = Served::new(vec![entry("1", "app", seeded("app"))]).await;
     let one = "SELECT 1 AS v";
 
     served

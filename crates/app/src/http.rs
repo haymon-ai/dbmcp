@@ -103,9 +103,9 @@ pub(crate) async fn serve(
 /// must pass [`require_bearer`] before it reaches the MCP service, unless an
 /// extension authenticates requests in its place. [`require_allowed_host`]
 /// gives the routes extensions add the Host/Origin check rmcp gives only
-/// `/mcp`. The [`probe`] routes and those from `Extension::open` sit outside
-/// both checks. CORS stays outermost so browser preflights, which never carry
-/// credentials, are answered without authentication.
+/// `/mcp`. The [`probe`] routes sit outside both checks. CORS stays outermost
+/// so browser preflights, which never carry credentials, are answered without
+/// authentication.
 fn build_http_router(
     http_config: &http::Config,
     server: &Server,
@@ -115,7 +115,7 @@ fn build_http_router(
     catalog: Option<watch::Receiver<Followed>>,
 ) -> axum::Router {
     let pinged = server.clone();
-    let open = probe::router(
+    let probes = probe::router(
         move || -> probe::PingFuture {
             if let Some(catalog) = &catalog {
                 return Box::pin(std::future::ready(!catalog.borrow().unreadable));
@@ -135,14 +135,14 @@ fn build_http_router(
             require_bearer,
         ));
     }
-    let (mut mcp, open) = contributions.mount(mcp, open);
+    let mut mcp = contributions.mount(mcp);
     if contributions.any() {
         mcp = mcp.layer(axum::middleware::from_fn_with_state(
             Arc::new(RebindingGuard::new(http_config)),
             require_allowed_host,
         ));
     }
-    open.merge(mcp).layer(build_cors_layer(http_config))
+    probes.merge(mcp).layer(build_cors_layer(http_config))
 }
 
 /// The stateless `/mcp` route; rmcp checks Origin and Host.
@@ -885,33 +885,6 @@ mod tests {
             let (status, body) = send(router.clone(), request).await;
 
             assert_eq!(status, expected, "uri={uri} body={body}");
-        }
-    }
-
-    #[derive(Debug)]
-    struct Scrape;
-
-    impl Extension for Scrape {
-        type Config = ();
-
-        fn open(&self, router: axum::Router) -> axum::Router {
-            router.route("/metrics", axum::routing::get(|| async { "metrics" }))
-        }
-    }
-
-    #[tokio::test]
-    async fn an_open_extension_route_skips_the_host_and_bearer_checks() {
-        let router = router_with_token(vec![contribution(Scrape)]).await;
-
-        for request in [
-            probe("/metrics", "10.1.2.3:9001"),
-            Request::builder()
-                .uri("/metrics")
-                .body(Body::empty())
-                .expect("build request"),
-        ] {
-            let (status, body) = send(router.clone(), request).await;
-            assert_eq!((status, body.as_str()), (StatusCode::OK, "metrics"));
         }
     }
 

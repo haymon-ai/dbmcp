@@ -35,7 +35,7 @@ mod storage;
 pub use announcer::Announcer;
 pub use answer::refuse;
 pub use app::App;
-pub use catalog::{Applied, Catalog, Changes, Listed, Readiness, Setup, Snapshot};
+pub use catalog::{Applied, Catalog, Changes, Listed, Snapshot};
 pub use check::{CheckError, Drafts};
 pub use dbmcp_cli::{Error as CommandError, command, load_options};
 pub use dbmcp_config::{
@@ -51,7 +51,6 @@ pub use dbmcp_types::{Config, Source, SourceId, SourceIdError, Transport, databa
 pub use extension::{Extension, ExtensionInit, Reconfigure};
 pub use hub::Hub;
 pub use outcome::ReloadOutcome;
-pub use phase::{Phase, Status};
 pub use probe::{ProbeError, probe_source};
 pub use secrecy::{ExposeSecret, SecretString};
 pub use storage::{BoxFuture, Storage};

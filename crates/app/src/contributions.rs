@@ -55,8 +55,6 @@ trait Hooks: Send + Sync {
 
     fn route(&self, router: axum::Router) -> axum::Router;
 
-    fn open(&self, router: axum::Router) -> axum::Router;
-
     fn close(&self) -> BoxFuture<'_, ()>;
 }
 
@@ -75,10 +73,6 @@ impl<T: Extension> Hooks for T {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         Extension::route(self, router)
-    }
-
-    fn open(&self, router: axum::Router) -> axum::Router {
-        Extension::open(self, router)
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {
@@ -136,12 +130,11 @@ impl Contributions {
     }
 
     /// The last extension plugged in is outermost.
-    pub(crate) fn mount(&self, mut mcp: axum::Router, mut open: axum::Router) -> (axum::Router, axum::Router) {
+    pub(crate) fn mount(&self, mut mcp: axum::Router) -> axum::Router {
         for contribution in &self.0 {
             mcp = contribution.hooks.route(mcp);
-            open = contribution.hooks.open(open);
         }
-        (mcp, open)
+        mcp
     }
 
     /// Closes every extension at once, each in its own task, until `deadline`.

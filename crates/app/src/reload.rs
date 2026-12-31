@@ -729,7 +729,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_reload_leaves_the_sources_of_a_catalog_alone_and_names_the_broken() {
-        use crate::Setup;
+        use crate::catalog::Setup;
         use crate::follower::tests::{Fake, broken, feed, sqlite as listed};
 
         let dir = tempfile::tempdir().expect("temp dir");

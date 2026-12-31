@@ -1,17 +1,14 @@
 //! [`Phase`] and [`Status`]: the lifecycle as the outside sees it.
 //!
-//! These values are value-free: they may reach logs, probe bodies and extensions.
+//! These values are value-free: they may reach logs and probe bodies.
 
 use tokio::sync::watch;
 use tokio::time::Instant;
 use tracing::info;
 
 /// Where the process is in its lifecycle.
-///
-/// More values may come in a minor release: treat one you do not know as not serving.
-#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
+pub(crate) enum Phase {
     /// Loading the config, initialising the extensions, building the sources.
     Starting,
     /// Serving tool calls, also while a reload runs or waits to retry.
@@ -25,9 +22,7 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// The phase as logged.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Starting => "starting",
             Self::Serving => "serving",
@@ -37,16 +32,14 @@ impl Phase {
         }
     }
 
-    /// Whether tool calls are served.
-    #[must_use]
-    pub const fn serves(self) -> bool {
+    pub(crate) const fn serves(self) -> bool {
         matches!(self, Self::Serving)
     }
 }
 
 /// The lifecycle as levels: the [`Phase`], and the conditions that hold beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Status {
+pub(crate) struct Status {
     phase: Phase,
     conditions: Conditions,
 }
@@ -70,28 +63,26 @@ impl Status {
         },
     };
 
-    /// Where the process is.
-    #[must_use]
-    pub const fn phase(self) -> Phase {
+    pub(crate) const fn phase(self) -> Phase {
         self.phase
     }
 
     /// Whether a reload runs or waits to retry; the running sources serve meanwhile.
-    #[must_use]
-    pub const fn reload_pending(self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn reload_pending(self) -> bool {
         self.conditions.reload_pending
     }
 
     /// Whether the last read of the storage or [`Catalog`](crate::Catalog) failed, a source
     /// is broken, or an extension section is half applied.
-    #[must_use]
-    pub const fn degraded(self) -> bool {
+    #[cfg(test)]
+    pub(crate) const fn degraded(self) -> bool {
         self.conditions.degraded
     }
 
     /// The deadline of a refused reload's next try; `None` unless one waits.
-    #[must_use]
-    pub const fn retry_at(self) -> Option<Instant> {
+    #[cfg(test)]
+    pub(crate) const fn retry_at(self) -> Option<Instant> {
         self.conditions.retry_at
     }
 }

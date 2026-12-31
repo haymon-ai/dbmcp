@@ -324,7 +324,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn tunnelled(key: &str, id: &str, file: PathBuf, port: u16) -> Listed {
+    pub(crate) fn tunnelled(key: &str, id: &str, file: PathBuf, port: u16) -> Listed {
         listed(key, id, configured_tunnel(file, port))
     }
 
