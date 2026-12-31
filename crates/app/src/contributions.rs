@@ -1,6 +1,6 @@
 //! [`Contributions`]: what the extensions give, read once after every `init`.
 //!
-//! A hotreload never gets it, and must not call `guard`, `observer`, `route` or `close` on its plugs.
+//! A hotreload never gets it, and must not call `guard`, `observer`, `route`, `routes` or `close` on its plugs.
 
 use std::sync::Arc;
 
@@ -94,10 +94,15 @@ impl Contributions {
         !self.0.is_empty()
     }
 
-    /// The last extension plugged in is outermost.
+    /// Wraps `mcp`, the last extension plugged in outermost, then adds every page outside those layers.
     pub(crate) fn mount(&self, mut mcp: axum::Router) -> axum::Router {
         for contribution in &self.0 {
             mcp = contribution.hooks.route(mcp);
+        }
+        for contribution in &self.0 {
+            if let Some(pages) = contribution.hooks.routes() {
+                mcp = mcp.merge(pages);
+            }
         }
         mcp
     }
