@@ -264,9 +264,7 @@ pub(crate) mod tests {
 
     impl Catalog for Fake {
         fn snapshot<'a>(&'a self, entries: &'a Entries) -> BoxFuture<'a, Result<Snapshot, String>> {
-            let entry = serde_json::json!({ "database": { "backend": "sqlite", "name": "${NAME}" } });
-            if let Ok((source, _)) = entries.check("env", &entry, &BTreeMap::new()) {
-                let name = source.database.name.expect("set");
+            if let Some(name) = name(entries) {
                 self.0.names.lock().expect("names lock").push(name);
             }
             let all = self.0.all.lock().expect("all lock").clone();
@@ -293,9 +291,19 @@ pub(crate) mod tests {
         }
     }
 
-    /// The entries of a load of the defaults.
     pub(crate) fn entries() -> Arc<Entries> {
         Arc::new(load(&LoadOptions::default()).expect("defaults load").entries)
+    }
+
+    pub(crate) fn served() -> watch::Sender<Arc<Entries>> {
+        watch::Sender::new(entries())
+    }
+
+    /// `${NAME}` as `entries` resolve it; `None` if the entry is invalid.
+    pub(crate) fn name(entries: &Entries) -> Option<String> {
+        let entry = serde_json::json!({ "database": { "backend": "sqlite", "name": "${NAME}" } });
+        let (source, _) = entries.check("env", &entry, &BTreeMap::new()).ok()?;
+        source.database.name
     }
 
     pub(crate) fn feed(catalog: Fake, setup: Setup) -> Feed {

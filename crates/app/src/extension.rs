@@ -31,10 +31,8 @@ pub struct ExtensionInit<T> {
     pub drafts: Drafts,
     /// Checks one source entry, by the rules of a config file, before it is stored.
     ///
-    /// It holds the `${}` variables and `privacy.model` the sources are served
-    /// with. An applied hotreload that changes them sends new ones when it swaps
-    /// the sources, before any [`Reconfigure::Commit`] runs; a refused one sends
-    /// nothing. Do not hold a `borrow()` across an `.await`: clone the `Arc` out.
+    /// It holds the `${}` variables and `privacy.model` the sources are served with.
+    /// An applied hotreload that changes them sends new ones before any [`Reconfigure::Commit`] runs.
     pub entries: watch::Receiver<Arc<Entries>>,
     /// Announces a changed [`guard`](Extension::guard).
     pub announcer: Announcer,

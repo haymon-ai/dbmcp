@@ -20,7 +20,7 @@ use crate::sources::{Remounted, Sources, listed};
 
 pub(crate) struct Fleet {
     kind: Kind,
-    /// What the sources are served with; changed only by a reload that changes them.
+    /// What the sources are served with.
     entries: watch::Sender<Arc<Entries>>,
 }
 
@@ -33,7 +33,6 @@ enum Kind {
 
 struct Catalogued {
     followed: watch::Receiver<Followed>,
-    /// Sent to have the catalog read again.
     reread: watch::Sender<Arc<Entries>>,
     /// The follower's sources, replaced ones included.
     closing: TaskTracker,
@@ -44,7 +43,7 @@ struct Catalogued {
 }
 
 impl Fleet {
-    /// `server` must hold no sources yet; `entries` holds those of the start load.
+    /// `server` must hold no sources yet.
     pub(crate) async fn start(
         feed: Option<Feed>,
         entries: watch::Sender<Arc<Entries>>,
@@ -102,13 +101,10 @@ impl Fleet {
 
     /// A catalog keeps its sources; a broken one has it read again, as a file it lacked may exist now.
     pub(crate) fn apply(&mut self, sources: &[Source], broken: Vec<Broken>, entries: Entries) -> Remounted {
-        let changed = self.entries.send_if_modified(|running| {
-            let changed = **running != entries;
-            if changed {
-                *running = Arc::new(entries);
-            }
-            changed
-        });
+        let changed = **self.entries.borrow() != entries;
+        if changed {
+            self.entries.send_replace(Arc::new(entries));
+        }
         match &mut self.kind {
             Kind::Config(running) => running.apply(listed(sources, broken), None),
             Kind::Catalog(catalogued) => {

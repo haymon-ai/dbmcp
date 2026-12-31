@@ -796,7 +796,7 @@ mod tests {
         fn for_test() -> Self {
             Self {
                 feed: None,
-                entries: tokio::sync::watch::Sender::new(crate::follower::tests::entries()),
+                entries: crate::follower::tests::served(),
                 broken: Vec::new(),
                 spare: Spare::None,
                 tool_changes: tokio::sync::watch::Sender::new(()).subscribe(),
@@ -1754,7 +1754,7 @@ mod tests {
             let server = Server::new(Implementation::new("test", "0"), observer(metrics.clone()), Vec::new());
             let fleet = Fleet::start(
                 None,
-                tokio::sync::watch::Sender::new(crate::follower::tests::entries()),
+                crate::follower::tests::served(),
                 &config.sources,
                 Vec::new(),
                 Arc::clone(&process),
@@ -1790,7 +1790,7 @@ mod tests {
             let feed = feed(fake.clone(), Setup::Start);
             let fleet = Fleet::start(
                 Some(feed),
-                tokio::sync::watch::Sender::new(crate::follower::tests::entries()),
+                crate::follower::tests::served(),
                 &[],
                 Vec::new(),
                 Arc::clone(&process),
@@ -2526,11 +2526,15 @@ mod tests {
             }
         }
 
-        async fn start(mut app: App) -> Serving {
+        async fn start(app: App) -> Serving {
             let yaml = "hotreload: false\ntransport: http\nhttp:\n  port: 0\n\
                         database:\n  backend: sqlite\n  name: ':memory:'\n";
             let mut options = LoadOptions::default();
             options.documents = vec![Document::new("dbmcp.yaml", yaml)];
+            start_with(app, options).await
+        }
+
+        pub(super) async fn start_with(mut app: App, options: LoadOptions) -> Serving {
             let init = app.load(options, None).await.expect("the config loads");
             let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
             let Ok(serving) = build(&app, start, seed, contributions).await else {
@@ -2716,8 +2720,9 @@ mod tests {
         use dbmcp_config::{Entries, LoadOptions};
         use tokio::sync::watch;
 
-        use super::super::build;
-        use crate::reload::tests::{name, reloading};
+        use super::announcements::start_with;
+        use crate::follower::tests::name;
+        use crate::reload::tests::reloading;
         use crate::{App, Extension, ExtensionInit, Hub};
 
         #[derive(Debug, Default)]
@@ -2744,12 +2749,8 @@ mod tests {
             options.config_files = vec![file];
             options.env_files = vec![env.clone()];
             let kept = Arc::default();
-            let mut app = App::new("dbmcp", "0.0.0").extension(Keeper(Arc::clone(&kept)));
-            let init = app.load(options, None).await.expect("the config loads");
-            let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
-            let Ok(mut serving) = build(&app, start, seed, contributions).await else {
-                panic!("the build fails");
-            };
+            let app = App::new("dbmcp", "0.0.0").extension(Keeper(Arc::clone(&kept)));
+            let mut serving = start_with(app, options).await;
             let mut entries = kept.get().expect("init ran").clone();
             assert_eq!(name(&entries.borrow_and_update()).as_deref(), Some("old"));
 
