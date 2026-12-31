@@ -312,7 +312,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::Extension;
-    use crate::contributions::{Contribution, authenticating, contribution};
+    use crate::contributions::{Contribution, Contributor, contribution};
     use crate::metrics::Metrics;
     use crate::phase::{self, Phase};
     use crate::sources::Sources;
@@ -731,11 +731,8 @@ mod tests {
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let contribution = if doorman.on {
-            authenticating(doorman)
-        } else {
-            contribution(doorman)
-        };
+        let on = doorman.on;
+        let contribution = Contributor::new(Arc::new(doorman), on).read();
         send(router_with_token(vec![contribution]).await, request).await
     }
 

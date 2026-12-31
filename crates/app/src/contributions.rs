@@ -15,7 +15,7 @@ use crate::storage::BoxFuture;
 /// An initialised extension whose contribution is still to be read.
 pub(crate) struct Contributor {
     hooks: Arc<dyn Hooks>,
-    /// What [`Extension::authenticates`] answered for the sections it started with.
+    /// [`Extension::authenticates`] for its start sections.
     authenticates: bool,
 }
 
@@ -176,10 +176,4 @@ impl CallGuard for Shared {
 #[cfg(test)]
 pub(crate) fn contribution(extension: impl Extension) -> Contribution {
     Contributor::new(Arc::new(extension), false).read()
-}
-
-/// As [`contribution`], but its sections authenticate.
-#[cfg(test)]
-pub(crate) fn authenticating(extension: impl Extension) -> Contribution {
-    Contributor::new(Arc::new(extension), true).read()
 }

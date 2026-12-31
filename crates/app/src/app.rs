@@ -148,9 +148,8 @@ impl App {
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
     /// extension's [`Configuration::validate`](crate::Configuration::validate).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
-    /// so a start can still fail on those; a model whose files are missing is
-    /// refused. A non-loopback bind is refused unless an extension's sections
-    /// authenticate.
+    /// so a start can still fail on those. It refuses a model whose files are
+    /// missing, and a non-loopback bind no extension's sections authenticate.
     ///
     /// Warnings are returned in [`Loaded::warnings`], not logged. A [`catalog`](App::catalog) is not read.
     ///
@@ -667,11 +666,9 @@ mod tests {
         dir
     }
 
-    const MISSING_MODEL: &str = "privacy:\n  model: /nonexistent/ner\n";
-
     #[test]
     fn a_check_refuses_a_model_the_start_would_load_whose_files_are_missing() {
-        let error = checked(&app(), MISSING_MODEL).expect_err("the full mode loads it");
+        let error = checked(&app(), "privacy:\n  model: /nonexistent/ner\n").expect_err("the full mode loads it");
         assert!(
             error
                 .to_string()

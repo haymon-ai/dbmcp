@@ -70,7 +70,7 @@ impl std::fmt::Debug for Model {
 }
 
 impl Model {
-    /// Checks that each file [`Model::load`] reads is in `model_dir` and readable, without loading it.
+    /// Checks that every file [`Model::load`] reads is a readable file in `model_dir`.
     ///
     /// # Errors
     ///

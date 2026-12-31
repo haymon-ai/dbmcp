@@ -131,12 +131,11 @@ pub trait Extension: Debug + Send + Sync + 'static {
         async { Ok(Reconfigure::Restart) }
     }
 
-    /// Whether [`Extension::route`] refuses every `/mcp` request it cannot authenticate, by `config`.
+    /// Whether, with `config`, [`Extension::route`] refuses every `/mcp` request it cannot authenticate.
     ///
-    /// Asked of the validated sections in every check, the start's included, and
-    /// trusted: `true` lets HTTP bind a non-loopback host without `http.auth_token`
+    /// Trusted: `true` lets HTTP bind a non-loopback host without `http.auth_token`
     /// and turns that token's check off. A hotreload's answer only decides whether
-    /// its config is refused; the running routes stay.
+    /// its config is refused.
     fn authenticates(config: &Self::Config) -> bool {
         let _ = config;
         false
@@ -205,7 +204,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     }
 }
 
-/// Checks one extension's sections and tells whether they authenticate; fails with a value-free reason.
+/// Checks one extension's sections; `Ok(true)` if they authenticate, else a value-free reason.
 pub(crate) type Checker = fn(&Sections) -> Result<bool, String>;
 
 /// The app's object-safe view of an [`Extension`].
@@ -233,7 +232,6 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
     Box::new(Plug {
         extension: Arc::new(extension),
         config: None,
-        authenticates: false,
     })
 }
 
@@ -241,7 +239,6 @@ pub(crate) fn plug(extension: impl Extension) -> Box<dyn Plugged> {
 struct Plug<T: Extension> {
     extension: Arc<T>,
     config: Option<T::Config>,
-    authenticates: bool,
 }
 
 impl<T: Extension> Plugged for Plug<T> {
@@ -254,15 +251,15 @@ impl<T: Extension> Plugged for Plug<T> {
     }
 
     fn check(&mut self, sections: &Sections) -> Result<(), String> {
-        let config = sections.take::<T::Config>()?;
-        self.authenticates = T::authenticates(&config);
-        self.config = Some(config);
+        self.config = Some(sections.take::<T::Config>()?);
         Ok(())
     }
 
     fn init<'a>(&'a mut self, init: ExtensionInit<()>, hub: &'a mut Hub) -> BoxFuture<'a, Result<Contributor, String>> {
+        let config = self.config.take().expect("check runs before init");
+        let authenticates = T::authenticates(&config);
         let init = ExtensionInit {
-            config: self.config.take().expect("check runs before init"),
+            config,
             global: init.global,
             live: init.live,
             reloads: init.reloads,
@@ -275,7 +272,7 @@ impl<T: Extension> Plugged for Plug<T> {
         Box::pin(async move {
             let extension = Arc::get_mut(&mut self.extension).expect("init runs before a contribution shares it");
             extension.init(init, hub).await?;
-            Ok(Contributor::new(Arc::clone(&self.extension), self.authenticates))
+            Ok(Contributor::new(Arc::clone(&self.extension), authenticates))
         })
     }
 
