@@ -210,7 +210,7 @@ mod tests {
     use crate::error::{LoadError, LoadErrorKind};
     use crate::known::{KnownSetting, known_settings};
     use crate::loader::Loaded;
-    use crate::loader::tests::Fixture;
+    use crate::loader::tests::{Fixture, kinds, texts};
 
     impl Fixture {
         #[track_caller]
@@ -242,14 +242,6 @@ mod tests {
         }
     }
 
-    fn texts(problems: &[Problem]) -> Vec<String> {
-        problems.iter().map(ToString::to_string).collect()
-    }
-
-    fn kinds(problems: &[Problem]) -> Vec<ProblemKind> {
-        problems.iter().map(|problem| problem.kind).collect()
-    }
-
     /// A file's problems without file, line, entry prefix, hint and origin.
     fn problems(error: &LoadError, id: &str) -> String {
         let bare = |text: &str| {
@@ -261,7 +253,10 @@ mod tests {
                 .iter()
                 .map(|error| bare(&format!("{}: {}", error.path, error.reason)))
                 .collect(),
-            LoadErrorKind::Interpolate { errors, .. } => errors.iter().map(|error| bare(&error.reason)).collect(),
+            LoadErrorKind::Interpolate { errors, .. } => errors
+                .iter()
+                .map(|error| bare(&error.clone().located(None).to_string()))
+                .collect(),
             LoadErrorKind::Invalid(errors) => errors.iter().map(|error| error.error.to_string()).collect(),
             other => panic!("unexpected failure: {other}"),
         };
@@ -570,20 +565,6 @@ mod tests {
         );
         let whole = &facts(json!([]))[0];
         assert_eq!((whole.0, whole.1.as_deref()), (ProblemKind::Invalid, None));
-    }
-
-    #[test]
-    fn an_unset_variable_warning_names_its_kind_and_setting() {
-        let fixture = Fixture::new();
-        let entry = json!({"database": {"user": "${NOPE}"}});
-        let (_, warnings) = (fixture.entries())
-            .check("sales", &entry, &BTreeMap::new())
-            .expect("valid");
-        let [warning] = warnings.as_slice() else {
-            panic!("one warning: {warnings:?}");
-        };
-        assert_eq!(warning.kind, ProblemKind::UnsetVariable);
-        assert_eq!(warning.path.as_deref(), Some("database.user"));
     }
 
     #[test]

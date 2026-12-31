@@ -28,7 +28,7 @@ pub(super) struct ConfigFiles {
     files: Vec<(PathBuf, SpannedNode)>,
     structure: Vec<InputError>,
     /// Why entries could not be interpolated, by id; empty unless isolating.
-    broken: IndexMap<String, Vec<String>>,
+    broken: IndexMap<String, Vec<Problem>>,
 }
 
 fn key(problem: &Problem) -> &str {
@@ -49,7 +49,7 @@ impl ConfigFiles {
         let own = |path: &str| isolates && entry_of(path).is_some();
         let mut parsed = Vec::new();
         let mut structure = Vec::new();
-        let mut broken: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut broken: IndexMap<String, Vec<Problem>> = IndexMap::new();
         for file in files {
             let (path, text) = file?;
             let mut tree = node::parse(&text).map_err(|error| LoadErrorKind::Parse {
@@ -64,9 +64,9 @@ impl ConfigFiles {
                     path,
                 });
             }
-            for error in &outcome.errors {
-                let id = entry_of(key(error)).expect("checked above");
-                broken.entry(id.to_owned()).or_default().push(error.to_string());
+            for error in outcome.errors {
+                let id = entry_of(key(&error)).expect("checked above").to_owned();
+                broken.entry(id).or_default().push(error);
             }
             let errors = schema::validate(&tree, &path, schema);
             parsed.push((path, tree));
@@ -97,7 +97,7 @@ impl ConfigFiles {
         }
     }
 
-    pub(super) fn broken(&self) -> &IndexMap<String, Vec<String>> {
+    pub(super) fn broken(&self) -> &IndexMap<String, Vec<Problem>> {
         &self.broken
     }
 

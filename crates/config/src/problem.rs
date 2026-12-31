@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::registry::Setting;
 use crate::source::Source;
 
 /// One problem or warning of a load or of an entry check.
@@ -19,11 +20,15 @@ pub struct Problem {
     /// Where the value is; `None` when no input holds it or the reason names it.
     pub location: Option<Source>,
     pub kind: ProblemKind,
-    /// The whole message after the location, value-free; it names `path` itself.
+    /// The whole message after the location, value-free.
     ///
-    /// `'...'` stands where `Display` quotes the value.
+    /// It names `path` itself, or the setting's env name in an env file.
+    /// `'...'` stands where `Display` quotes the value; the text of a
+    /// `${VAR:?text}` is left out.
     pub reason: String,
-    /// The free-form value `Display` quotes; it can come from a `${}` variable.
+    /// The free-form value `Display` shows: a setting's value, or the text of a `${VAR:?text}`.
+    ///
+    /// A setting's value can come from a `${}` variable.
     pub value: Option<String>,
     /// `reason` with `value` in it.
     quoted: Option<String>,
@@ -67,9 +72,23 @@ impl Problem {
         Self::new(kind, format!("{path}: {text}")).about(path)
     }
 
+    /// An unset variable that became a blank string; reads `lead: text`.
+    pub(crate) fn blank(lead: &str, name: &str) -> Self {
+        let reason = format!("{lead}: the \"{name}\" variable is not set; defaulting to a blank string");
+        Self::new(ProblemKind::UnsetVariable, reason)
+    }
+
     pub(crate) fn about(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());
         self
+    }
+
+    /// Names the setting that the env file key `key` sets; any other key is no setting.
+    pub(crate) fn about_env(self, key: &str) -> Self {
+        match Setting::of_env(key) {
+            Some(setting) => self.about(setting.path),
+            None => self,
+        }
     }
 
     pub(crate) fn located(mut self, location: Option<Source>) -> Self {
@@ -77,7 +96,6 @@ impl Problem {
         self
     }
 
-    /// `quoted` is the reason with `value` in it.
     pub(crate) fn quoting(mut self, value: &str, quoted: String) -> Self {
         self.value = Some(value.to_owned());
         self.quoted = Some(quoted);

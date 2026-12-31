@@ -165,7 +165,8 @@ impl Inputs {
         let start = matches!(stage, Stage::Start);
         let mut problems = Vec::new();
         if start && loaded.config.sources.is_empty() {
-            problems.extend(loaded.broken.iter().flat_map(|entry| entry.problems.clone()));
+            let broken = loaded.broken.iter().flat_map(|entry| &entry.problems);
+            problems.extend(broken.map(ToString::to_string));
         }
         let mut authenticated = false;
         for check in &self.checkers {

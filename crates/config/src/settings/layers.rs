@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use dbmcp_env::Layers;
 
 use crate::error::LoadErrorKind;
-use crate::problem::{Problem, ProblemKind};
+use crate::problem::Problem;
 use crate::source::Source;
 
 /// Stacks the env `files`, in order, below the `process` env.
@@ -25,15 +25,14 @@ pub(super) fn read<'a>(
     let mut layers = Layers::new(process);
     for file in files {
         let (path, text) = file?;
-        let unset = layers
-            .push(&path, &text)
-            .map_err(|errors| LoadErrorKind::EnvFile { path, errors })?;
-        // Their keys are variables, not settings, so they have no path.
-        warnings.extend(
-            unset
-                .into_iter()
-                .map(|text| Problem::new(ProblemKind::UnsetVariable, text)),
-        );
+        let unset = match layers.push(&path, &text) {
+            Ok(unset) => unset,
+            Err(errors) => return Err(LoadErrorKind::EnvFile { path, errors }),
+        };
+        warnings.extend(unset.into_iter().map(|unset| {
+            let lead = format!("{}:{}: {}", path.display(), unset.line, unset.key);
+            Problem::blank(&lead, &unset.name).about_env(&unset.key)
+        }));
     }
     Ok(layers)
 }
@@ -72,6 +71,7 @@ pub(super) fn non_empty<'a>(environment: &'a HashMap<String, String>, name: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::problem::ProblemKind;
     use std::assert_matches;
 
     fn path(name: &str) -> PathBuf {
@@ -166,5 +166,31 @@ mod tests {
         let error = read(&fixture.process, fixture.picked(), &mut warnings).expect_err("broken b.env");
         assert_matches!(error, LoadErrorKind::EnvFile { .. }, "{error}");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    #[test]
+    fn an_unset_variable_warning_names_the_setting_of_its_key() {
+        let fixture = Fixture::new().env_file("a.env", "A=${NOPE}\nDBMCP_DB_PASSWORD=${NOPE}\n");
+        let mut warnings = Vec::new();
+        read(&fixture.process, fixture.picked(), &mut warnings).expect("valid env file");
+        let facts: Vec<_> = (warnings.iter())
+            .map(|warning| (warning.kind, warning.path.as_deref(), warning.to_string()))
+            .collect();
+        let text = |line: usize, key: &str| {
+            let file = path("a.env");
+            let file = file.display();
+            format!("{file}:{line}: {key}: the \"NOPE\" variable is not set; defaulting to a blank string")
+        };
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::UnsetVariable, None, text(1, "A")),
+                (
+                    ProblemKind::UnsetVariable,
+                    Some("database.password"),
+                    text(2, "DBMCP_DB_PASSWORD")
+                ),
+            ]
+        );
     }
 }

@@ -2,14 +2,18 @@
 
 use std::path::Path;
 
-use dbmcp_env::{Parsed, parse};
+use dbmcp_env::{LineError, LineReason, Parsed, TemplateError, Unset, parse};
 
 fn no_env(_: &str) -> Option<String> {
     None
 }
 
-fn parse_str(text: &str) -> Result<Parsed, Vec<String>> {
+fn parse_fields(text: &str) -> Result<Parsed, Vec<LineError>> {
     parse(Path::new("/test.env"), text, &no_env, &no_env)
+}
+
+fn parse_str(text: &str) -> Result<Parsed, Vec<String>> {
+    parse_fields(text).map_err(|errors| errors.iter().map(ToString::to_string).collect())
 }
 
 #[track_caller]
@@ -169,12 +173,43 @@ fn errors_are_collected_and_name_the_line() {
 }
 
 #[test]
+fn a_failed_reference_names_its_key_and_keeps_the_template_error() {
+    let errors = parse_fields("A B=1\nC=${REQ:?set it}\nD=${\n").expect_err("invalid");
+    let template = |line, key: &str, error| LineError {
+        line,
+        reason: LineReason::Template {
+            key: key.to_owned(),
+            error,
+        },
+    };
+    let required = TemplateError::MissingRequired {
+        name: "REQ".to_owned(),
+        reason: "set it".to_owned(),
+    };
+    assert_eq!(
+        errors,
+        [
+            LineError {
+                line: 1,
+                reason: LineReason::Syntax("key cannot contain a space"),
+            },
+            template(2, "C", required),
+            template(3, "D", TemplateError::Invalid),
+        ]
+    );
+}
+
+#[test]
 fn unset_references_warn() {
     let parsed = parse_str("A=${MISSING}x\n").expect("valid");
     assert_eq!(parsed.file.get("A"), Some("x"));
     assert_eq!(
         parsed.warnings,
-        ["/test.env:1: A: the \"MISSING\" variable is not set; defaulting to a blank string"]
+        [Unset {
+            line: 1,
+            key: "A".to_owned(),
+            name: "MISSING".to_owned(),
+        }]
     );
 }
 

@@ -6,11 +6,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::interpolate;
 use crate::problem::{self, Problem, ProblemKind};
 use crate::registry::Setting;
 use crate::source::Source;
+use dbmcp_env::{LineError, LineReason};
 use dbmcp_types::{Transport, database};
 
 /// Each message names the setting by its dotted YAML key path.
@@ -191,7 +193,7 @@ impl ConfigError {
 
     /// The error alone, as an entry check reports it.
     pub(crate) fn problem(&self) -> Problem {
-        Diagnostic::shape(self, "", &|error| error.to_owned())
+        Diagnostic::shape(self, None)
     }
 }
 
@@ -260,19 +262,23 @@ impl From<ConfigError> for Diagnostic {
 impl Diagnostic {
     /// The rendered problem, with the error's value in its own field.
     pub(crate) fn problem(&self) -> Problem {
-        Self::shape(&self.error, &self.prefix(), &|error| Rendered(self, error).to_string())
+        Self::shape(&self.error, Some(self))
     }
 
-    /// `render` words the whole message around the error's text.
-    fn shape(error: &ConfigError, prefix: &str, render: &dyn Fn(&str) -> String) -> Problem {
+    /// A `diagnostic` words the whole message around the error's text.
+    fn shape(error: &ConfigError, diagnostic: Option<&Self>) -> Problem {
+        let render = |text: String| match diagnostic {
+            Some(diagnostic) => Rendered(diagnostic, &text).to_string(),
+            None => text,
+        };
         let kind = match error {
             ConfigError::FileNotFound(_) => ProblemKind::MissingFile,
             _ => ProblemKind::Invalid,
         };
-        let path = format!("{prefix}{}", error.setting());
+        let path = format!("{}{}", diagnostic.map_or_default(Self::prefix), error.setting());
         match error.value() {
-            Some((value, free)) => Problem::new(kind, render(&free)).quoting(value, render(&error.to_string())),
-            None => Problem::new(kind, render(&error.to_string())),
+            Some((value, free)) => Problem::new(kind, render(free)).quoting(value, render(error.to_string())),
+            None => Problem::new(kind, render(error.to_string())),
         }
         .about(path)
     }
@@ -421,10 +427,9 @@ impl LoadError {
                 let reason = format!("{} (from {origin}): {source}", path.display());
                 vec![Problem::new(kind, reason)]
             }
-            LoadErrorKind::EnvFile { path, errors } => errors
-                .iter()
-                .map(|error| Problem::new(ProblemKind::Syntax, format!("{}: {error}", path.display())))
-                .collect(),
+            LoadErrorKind::EnvFile { path, errors } => {
+                errors.iter().map(|error| env_file_problem(path, error)).collect()
+            }
             LoadErrorKind::Parse { errors, .. } => errors
                 .iter()
                 .map(|error| Problem::new(ProblemKind::Syntax, error.as_str()))
@@ -436,8 +441,6 @@ impl LoadError {
     }
 
     /// Returns the path of each setting whose `${}` variable is not set, each once.
-    ///
-    /// Counts the warnings and the problems; see [`Problem::path`] for the form.
     #[must_use]
     pub fn unset(&self) -> Vec<String> {
         problem::unset(self.warnings.iter().chain(&self.problems()))
@@ -458,7 +461,7 @@ pub(crate) enum LoadErrorKind {
     },
 
     #[error("failed to load env file {}:{}", path.display(), Bullets(errors))]
-    EnvFile { path: PathBuf, errors: Vec<String> },
+    EnvFile { path: PathBuf, errors: Vec<LineError> },
 
     #[error("failed to parse config file {}:{}", path.display(), Bullets(errors))]
     Parse { path: PathBuf, errors: Vec<String> },
@@ -471,6 +474,17 @@ pub(crate) enum LoadErrorKind {
 
     #[error("configuration validation failed:{}", Bullets(.0))]
     Invalid(Vec<Diagnostic>),
+}
+
+fn env_file_problem(path: &Path, error: &LineError) -> Problem {
+    let file = path.display();
+    match &error.reason {
+        LineReason::Syntax(_) => Problem::new(ProblemKind::Syntax, format!("{file}: {error}")),
+        LineReason::Template { key, error: template } => {
+            let lead = format!("{file}: line {}: {key}", error.line);
+            interpolate::failed(template, &lead).about_env(key)
+        }
+    }
 }
 
 struct Bullets<'a, T>(&'a [T]);

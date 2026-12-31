@@ -43,6 +43,10 @@ pub struct Setting {
 }
 
 impl Setting {
+    pub(crate) fn of_env(name: &str) -> Option<Self> {
+        SETTINGS.iter().copied().find(|setting| setting.env == Some(name))
+    }
+
     const fn secret(mut self) -> Self {
         self.secret = true;
         self

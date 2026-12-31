@@ -43,18 +43,12 @@ fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<
             let mut unset = Vec::new();
             match dbmcp_env::substitute(text, lookup, &mut unset) {
                 Ok(value) => *text = value,
-                Err(error) => {
-                    let kind = match error {
-                        TemplateError::Invalid => ProblemKind::Malformed,
-                        TemplateError::MissingRequired { .. } => ProblemKind::UnsetVariable,
-                    };
-                    outcome.errors.push(Problem::setting(kind, path, error).located(at()));
-                }
+                Err(error) => outcome.errors.push(failed(&error, path).about(path).located(at())),
             }
-            outcome.warnings.extend(unset.into_iter().map(|name| {
-                let text = format!("the \"{name}\" variable is not set; defaulting to a blank string");
-                Problem::setting(ProblemKind::UnsetVariable, path, text).located(at())
-            }));
+            let unset = unset
+                .iter()
+                .map(|name| Problem::blank(path, name).about(path).located(at()));
+            outcome.warnings.extend(unset);
         }
         Node::Seq(items) => {
             for (i, item) in items.iter_mut().enumerate() {
@@ -72,6 +66,27 @@ fn walk(node: &mut SpannedNode, path: &str, file: Option<&Path>, lookup: Lookup<
             }
         }
         Node::Null | Node::Bool(_) | Node::Int(_) | Node::UInt(_) | Node::Float(_) | Node::Unsupported(_) => {}
+    }
+}
+
+/// The problem of a failed template, worded `lead: error`.
+///
+/// The text of a `${VAR:?text}` is the value: it can hold a part of the template's literal text.
+pub(crate) fn failed(error: &TemplateError, lead: &str) -> Problem {
+    match error {
+        TemplateError::Invalid => Problem::new(ProblemKind::Malformed, format!("{lead}: {error}")),
+        TemplateError::MissingRequired { name, reason } => {
+            let free = TemplateError::MissingRequired {
+                name: name.clone(),
+                reason: String::new(),
+            };
+            let problem = Problem::new(ProblemKind::UnsetVariable, format!("{lead}: {free}"));
+            if reason.is_empty() {
+                problem
+            } else {
+                problem.quoting(reason, format!("{lead}: {error}"))
+            }
+        }
     }
 }
 
@@ -138,8 +153,30 @@ mod tests {
             facts,
             [
                 (ProblemKind::Malformed, Some("database.password"), None),
-                (ProblemKind::UnsetVariable, Some("ssh.host"), None),
+                (ProblemKind::UnsetVariable, Some("ssh.host"), Some("need A")),
             ]
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_required_reference_stays_out_of_the_value_free_form() {
+        let mut root = node::parse("database:\n  password: \"abc${X?MARKER}\"\n").expect("valid yaml");
+        let outcome = interpolate(&mut root, Some(Path::new("f.yaml")), &env);
+        let [problem] = outcome.errors.as_slice() else {
+            panic!("one error: {outcome:?}");
+        };
+        assert_eq!(problem.value.as_deref(), Some("MARKER"));
+        assert_eq!(
+            problem.to_string(),
+            "f.yaml:2:13: database.password: required variable X is missing a value: MARKER"
+        );
+        assert_eq!(
+            problem.value_free().to_string(),
+            "f.yaml:2:13: database.password: required variable X is missing a value"
+        );
+        assert_eq!(
+            problem.reason,
+            "database.password: required variable X is missing a value"
         );
     }
 

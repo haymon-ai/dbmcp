@@ -50,7 +50,7 @@ pub(crate) struct Settings {
     /// Each `sources:` entry's settings, filled from the root; empty without `sources:`.
     entries: Vec<(SourceId, Settings)>,
     /// Why each entry left out of `entries` is invalid, by id; empty unless isolating.
-    broken: IndexMap<String, Vec<String>>,
+    broken: IndexMap<String, Vec<Problem>>,
 }
 
 impl Settings {
@@ -70,7 +70,7 @@ impl Settings {
         &self.entries
     }
 
-    pub(crate) fn broken(&self) -> &IndexMap<String, Vec<String>> {
+    pub(crate) fn broken(&self) -> &IndexMap<String, Vec<Problem>> {
         &self.broken
     }
 
@@ -334,7 +334,7 @@ fn check(
             // An entry left uninterpolated has errors that its author did not make.
             if !files.broken().contains_key(id) {
                 let reasons = settings.broken.entry(id.to_owned()).or_default();
-                reasons.push(error.to_string());
+                reasons.push(error.problem());
             }
         }
         let Settings { entries, broken, .. } = &mut settings;

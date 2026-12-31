@@ -54,10 +54,11 @@ pub struct Loaded {
 impl Loaded {
     /// Returns the path of each setting whose `${}` variable is not set, each once.
     ///
-    /// Each became a blank string; see [`Problem::path`] for the form.
+    /// Counts the problems of the [`broken`](Self::broken) entries too.
     #[must_use]
     pub fn unset(&self) -> Vec<String> {
-        problem::unset(&self.warnings)
+        let broken = self.broken.iter().flat_map(|entry| &entry.problems);
+        problem::unset(self.warnings.iter().chain(broken))
     }
 }
 
@@ -65,8 +66,8 @@ impl Loaded {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Broken {
     pub id: String,
-    /// Each problem as one of [`LoadError::problems`] would display.
-    pub problems: Vec<String>,
+    /// Each problem as [`LoadError::problems`] would return it.
+    pub problems: Vec<Problem>,
 }
 
 /// Loads and validates the configuration described by `options`.
@@ -323,7 +324,7 @@ impl Resolver<'_> {
             // Checked again below: a source left out holds no port.
             if !matches!(problem.error, ConfigError::SharedSshLocalPort(_)) {
                 let id = problem.entry.clone().expect("only an entry's problem is isolated");
-                broken.entry(id).or_default().push(problem.to_string());
+                broken.entry(id).or_default().push(problem.problem());
             }
         }
         for source in std::mem::take(&mut config.sources) {
@@ -338,7 +339,7 @@ impl Resolver<'_> {
             if let Some((_, settings)) = self.settings.entries().iter().find(|(id, _)| *id == source.id) {
                 shared.attach_sources(settings.sources());
             }
-            broken.insert(source.id.to_string(), vec![shared.to_string()]);
+            broken.insert(source.id.to_string(), vec![shared.problem()]);
         }
         let broken = broken.into_iter();
         broken.map(|(id, problems)| Broken { id, problems }).collect()
@@ -666,8 +667,12 @@ pub(crate) mod tests {
     use super::*;
     use crate::options::Document;
 
-    fn texts(problems: &[Problem]) -> Vec<String> {
+    pub(crate) fn texts(problems: &[Problem]) -> Vec<String> {
         problems.iter().map(ToString::to_string).collect()
+    }
+
+    pub(crate) fn kinds(problems: &[Problem]) -> Vec<ProblemKind> {
+        problems.iter().map(|problem| problem.kind).collect()
     }
 
     fn diagnostics(error: &LoadError) -> &[Diagnostic] {
@@ -1090,7 +1095,9 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|source| source.id.to_string())
                 .collect(),
-            broken.map(|entry| (entry.id, entry.problems.join("\n"))).collect(),
+            broken
+                .map(|entry| (entry.id, texts(&entry.problems).join("\n")))
+                .collect(),
         )
     }
 
@@ -1994,11 +2001,18 @@ pub(crate) mod tests {
     fn a_load_lists_the_settings_whose_variable_is_not_set() {
         let yaml = "http:\n  allowed_hosts: [a, \"${NOPE}\"]\nsources:\n  crm:\n    database:\n      user: $A$B\n";
         let fixture = Fixture::new()
-            .env_file(".env", "KEY=${NOPE}\n")
+            .env_file(".env", "DBMCP_DB_PASSWORD=${NOPE}\nKEY=${NOPE}\n")
             .config("dbmcp.yaml", yaml);
         let loaded = fixture.ok();
-        assert_eq!(loaded.warnings.len(), 4, "{:?}", loaded.warnings);
-        assert_eq!(loaded.unset(), ["http.allowed_hosts[1]", "sources.crm.database.user"]);
+        assert_eq!(loaded.warnings.len(), 5, "{:?}", loaded.warnings);
+        assert_eq!(
+            loaded.unset(),
+            [
+                "database.password",
+                "http.allowed_hosts[1]",
+                "sources.crm.database.user"
+            ]
+        );
         assert!(Fixture::new().ok().unset().is_empty());
     }
 
@@ -2023,11 +2037,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_failed_reference_in_an_env_file_names_its_kind_and_setting() {
+        let fixture = Fixture::new().env_file(
+            ".env",
+            "DBMCP_DB_PASSWORD=${NOPE:?MARKER}\nKEY=${NOPE:?}\nOTHER=${\nBAD KEY=1\n",
+        );
+        let file = fixture.dir.path().join(".env").display().to_string();
+        let error = fixture.load().expect_err("a required variable");
+        let problems = error.problems();
+        let facts: Vec<_> = (problems.iter())
+            .map(|problem| (problem.kind, problem.path.as_deref(), problem.value.as_deref()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::UnsetVariable, Some("database.password"), Some("MARKER")),
+                (ProblemKind::UnsetVariable, None, None),
+                (ProblemKind::Malformed, None, None),
+                (ProblemKind::Syntax, None, None),
+            ]
+        );
+        assert_eq!(
+            problems[0].to_string(),
+            format!("{file}: line 1: DBMCP_DB_PASSWORD: required variable NOPE is missing a value: MARKER")
+        );
+        assert_eq!(
+            problems[0].value_free().to_string(),
+            format!("{file}: line 1: DBMCP_DB_PASSWORD: required variable NOPE is missing a value")
+        );
+        assert_eq!(error.unset(), ["database.password"]);
+    }
+
+    #[test]
+    fn an_isolating_load_lists_the_unset_variables_of_its_broken_entries() {
+        let fixture = isolating(
+            "sources:\n  sales: {}\n  crm:\n    database:\n      host: ${CRM_HOST:?}\n      port: abc\n  \
+             hr:\n    database:\n      backend: sqlite\n",
+        );
+        let loaded = fixture.ok();
+        let facts: Vec<_> = (loaded.broken.iter())
+            .flat_map(|entry| &entry.problems)
+            .map(|problem| (problem.kind, problem.path.as_deref(), problem.location.is_some()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (ProblemKind::UnsetVariable, Some("sources.crm.database.host"), true),
+                (ProblemKind::Invalid, Some("sources.hr.database.name"), false),
+            ]
+        );
+        assert_eq!(loaded.unset(), ["sources.crm.database.host"]);
+
+        let mut strict = fixture;
+        strict.options.isolates = false;
+        assert_eq!(strict.load().expect_err("strict").unset(), loaded.unset());
+    }
+
+    #[test]
     fn each_stage_names_the_kind_of_its_problems() {
-        let kinds = |fixture: Fixture| -> Vec<ProblemKind> {
-            let problems = fixture.load().expect_err("load must fail").problems();
-            problems.iter().map(|problem| problem.kind).collect()
-        };
+        let kinds = |fixture: Fixture| kinds(&fixture.load().expect_err("load must fail").problems());
         let mut missing = Fixture::new();
         missing.options.config_files = vec!["nope.yaml".into()];
         let mut directory = Fixture::new();
