@@ -375,7 +375,7 @@ impl Snapshot {
             .offered()
             .map(|(route, name, tool)| (caller.call(None, &route.id, &route.facts, name), (route, tool)));
         cancel
-            .run_until_cancelled(guards.visible(offered))
+            .run_until_cancelled(guards.visible(&caller.scope(), offered))
             .await
             .ok_or_else(|| ErrorData::internal_error("request cancelled", None))
     }
@@ -2365,6 +2365,51 @@ mod tests {
         assert_eq!(initialized(&server, as_caller("eve")).await.instructions, None);
     }
 
+    /// Guard granting caller `jane` every tool; counts its scopes and checks.
+    #[derive(Clone, Default)]
+    struct PerCaller {
+        scopes: Arc<AtomicUsize>,
+        checks: Arc<AtomicUsize>,
+    }
+
+    struct Granted(bool);
+
+    impl crate::Decide for Granted {
+        fn check(&self, _: &crate::Call<'_>) -> Verdict {
+            if self.0 { Verdict::allow() } else { DENIED }
+        }
+    }
+
+    impl CallGuard for PerCaller {
+        fn check<'a>(&'a self, _: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(Verdict::allow()))
+        }
+
+        fn scope<'a>(&'a self, scope: &'a crate::Scope<'a>) -> Option<crate::Scoped<'a>> {
+            self.scopes.fetch_add(1, Ordering::SeqCst);
+            let jane = scope.caller.get::<Identity>() == Some(&Identity("jane"));
+            Some(Box::pin(std::future::ready(
+                Box::new(Granted(jane)) as Box<dyn crate::Decide>
+            )))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scoped_guard_is_asked_once_per_listing_and_per_handshake() {
+        let guard = PerCaller::default();
+        let mounts = ["sales", "crm", "hr"].map(|id| Mount::new(source_id(id), Trio));
+        let server = Server::new(info(), (), mounts.into()).guard("per-caller", guard.clone());
+
+        assert_eq!(names_for(&server, "jane").await.len(), 9);
+        assert_eq!(names_for(&server, "eve").await, Vec::<String>::new());
+        let janes = initialized(&server, as_caller("jane")).await.instructions;
+
+        assert!(janes.is_some_and(|janes| janes.contains("- `hr`")));
+        assert_eq!(guard.scopes.load(Ordering::SeqCst), 3);
+        assert_eq!(guard.checks.load(Ordering::SeqCst), 0, "a listing asks no tool alone");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_guard_that_never_answers_hides_its_tools_and_does_not_block_the_handshake() {
         let server = one().guard("waiting", Waiting(Arc::default()));
@@ -3346,5 +3391,76 @@ mod tests {
             dropped.load(Ordering::SeqCst),
             "the source dropped with the last server handle"
         );
+    }
+
+    /// Guard granting caller `jane` every tool; each check reads a store once.
+    #[derive(Clone, Default)]
+    struct Store(Arc<AtomicUsize>);
+
+    impl Store {
+        async fn read(&self) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+            true
+        }
+    }
+
+    impl CallGuard for Store {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            Box::pin(async move {
+                let jane = call.caller.get::<Identity>() == Some(&Identity("jane"));
+                if self.read().await && jane {
+                    Verdict::allow()
+                } else {
+                    DENIED
+                }
+            })
+        }
+    }
+
+    /// Prints the time and store reads of one `tools/list` with 100 sources of three tools.
+    async fn measure(name: &str, guard: impl CallGuard + Clone, reads: &Arc<AtomicUsize>) {
+        const LISTINGS: u32 = 200;
+        let mounts = (0..100)
+            .map(|n| Mount::new(source_id(&format!("s{n}")), Trio))
+            .collect();
+        let server = Server::new(info(), (), mounts).guard("store", guard);
+        assert_eq!(names_for(&server, "jane").await.len(), 300);
+        reads.store(0, Ordering::Relaxed);
+
+        let started = std::time::Instant::now();
+        for _ in 0..LISTINGS {
+            names_for(&server, "jane").await;
+        }
+        let each = started.elapsed() / LISTINGS;
+
+        let per_listing = reads.load(Ordering::Relaxed) / LISTINGS as usize;
+        println!("{name}: {each:?} and {per_listing} store reads per tools/list");
+    }
+
+    /// [`Store`] reading the store once per listing.
+    #[derive(Clone, Default)]
+    struct StoreOnce(Store);
+
+    impl CallGuard for StoreOnce {
+        fn check<'a>(&'a self, call: &'a crate::Call<'a>) -> crate::Check<'a> {
+            self.0.check(call)
+        }
+
+        fn scope<'a>(&'a self, scope: &'a crate::Scope<'a>) -> Option<crate::Scoped<'a>> {
+            Some(Box::pin(async move {
+                let jane = scope.caller.get::<Identity>() == Some(&Identity("jane"));
+                Box::new(Granted(self.0.read().await && jane)) as Box<dyn crate::Decide>
+            }))
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "benchmark; run with --run-ignored only"]
+    async fn bench_tools_list_with_100_sources() {
+        let store = Store::default();
+        measure("check per tool", store.clone(), &store.0).await;
+        let once = StoreOnce::default();
+        measure("scope per listing", once.clone(), &once.0.0).await;
     }
 }
