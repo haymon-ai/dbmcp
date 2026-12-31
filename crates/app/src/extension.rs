@@ -108,7 +108,7 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// source under the old sections, even one whose id stayed the same.
     ///
     /// Return [`Reconfigure::Restart`] if any changed field cannot go live.
-    /// `guard`, `observer` and `route` are not read again: turning
+    /// `guard`, `observer`, `route` and `routes` are not read again: turning
     /// authentication off live would leave `/mcp` open.
     ///
     /// # Errors
@@ -157,18 +157,36 @@ pub trait Extension: Debug + Send + Sync + 'static {
     /// the last extension plugged in is outermost, so it can [`Hub::require`]
     /// from those it wraps, not provide to them.
     ///
-    /// Added routes and a fallback skip the bearer check but get the
-    /// `Host`/`Origin` check (DNS rebinding protection) before any extension
-    /// runs: `Host` must be in `http.allowed_hosts`, and an `Origin`, if sent,
-    /// in `http.allowed_origins` or the server's own. `Origin: null`, which a
-    /// form sends under `Referrer-Policy: no-referrer`, is refused unless listed.
+    /// Add pages in [`Extension::routes`] instead: a route added here is also
+    /// wrapped by every extension plugged in later.
+    fn route(&self, router: axum::Router) -> axum::Router {
+        router
+    }
+
+    /// Pages served beside `/mcp`, over HTTP only.
+    ///
+    /// Read once, after `init`. They skip the bearer check and every
+    /// [`Extension::route`] layer, so a page that needs authentication adds
+    /// its own layer. They get the `Host`/`Origin` check
+    /// (DNS rebinding protection) and CORS: `Host` must be in
+    /// `http.allowed_hosts`, and an `Origin`, if sent, in `http.allowed_origins`
+    /// or the server's own. `Origin: null`, which a form sends under
+    /// `Referrer-Policy: no-referrer`, is refused unless listed.
     ///
     /// A route that changes state by cookie still needs its own cross-site
     /// protection: an empty `http.allowed_origins` turns the `Origin` check off,
     /// and behind a TLS proxy without HSTS an `http://` page of the same host
     /// passes in a browser that sends no `Sec-Fetch-Site`.
-    fn route(&self, router: axum::Router) -> axum::Router {
-        router
+    ///
+    /// A page under `/mcp/` replaces the MCP endpoint and its checks at that path.
+    ///
+    /// # Panics
+    ///
+    /// The HTTP transport panics at start if two fallbacks are set, here or in
+    /// [`Extension::route`], or if a route clashes with one already served:
+    /// `/mcp`, or the same method on the same path, such as `GET /healthz`.
+    fn routes(&self) -> Option<axum::Router> {
+        None
     }
 
     /// Finishes queued work, such as an observer's writes, before the process ends.
@@ -216,6 +234,8 @@ pub(crate) trait Plugged: Debug + Send + Sync {
     fn observer(&self) -> Option<Arc<dyn CallObserver>>;
 
     fn route(&self, router: axum::Router) -> axum::Router;
+
+    fn routes(&self) -> Option<axum::Router>;
 
     fn close(&self, deadline: Instant) -> BoxFuture<'_, ()>;
 }
@@ -296,6 +316,10 @@ impl<T: Extension> Plugged for Plug<T> {
 
     fn route(&self, router: axum::Router) -> axum::Router {
         self.extension.route(router)
+    }
+
+    fn routes(&self) -> Option<axum::Router> {
+        self.extension.routes()
     }
 
     fn close(&self, deadline: Instant) -> BoxFuture<'_, ()> {

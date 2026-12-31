@@ -47,10 +47,10 @@ fn build() -> ExitCode {
         .description("A downstream build.")
         .homepage("https://downstream.example")
         .storage(store)
+        // First, so the others can require its trail and gate.
+        .extension(Auth::default())
         .extension(Access::default())
         .extension(console)
-        // Last, so it wraps the console's routes and can require its trail.
-        .extension(Auth::default())
         .run()
 }
 
@@ -124,7 +124,7 @@ impl Configuration for AuthConfig {
 struct Identity(String);
 
 #[derive(Debug, Default)]
-struct Auth(Option<Arc<Login>>);
+struct Auth(Gate);
 
 #[derive(Debug)]
 struct Login {
@@ -137,17 +137,18 @@ impl Extension for Auth {
     type Config = AuthConfig;
 
     async fn init(&mut self, init: ExtensionInit<AuthConfig>, hub: &mut Hub) -> Result<(), String> {
-        let trail = hub.require::<Arc<Trail>>()?;
-        self.0 = init.config.auth.map(|section| {
+        let trail = Arc::<Trail>::default();
+        hub.provide(Arc::clone(&trail))?;
+        self.0 = Gate(init.config.auth.map(|section| {
             let section = RwLock::new(Arc::new(section));
             Arc::new(Login { section, trail })
-        });
-        Ok(())
+        }));
+        hub.provide(self.0.clone())
     }
 
     async fn reconfigure(&self, config: AuthConfig, _: Arc<Config>) -> Result<Reconfigure, String> {
         // `route` is not read again, so turning auth on or off needs a restart.
-        let (Some(login), Some(section)) = (self.0.clone(), config.auth) else {
+        let (Some(login), Some(section)) = (self.0.0.clone(), config.auth) else {
             return Ok(Reconfigure::Restart);
         };
         let section = Arc::new(section);
@@ -161,6 +162,16 @@ impl Extension for Auth {
     }
 
     fn route(&self, router: axum::Router) -> axum::Router {
+        self.0.wrap(router)
+    }
+}
+
+/// The `auth` check, for pages of extensions plugged in after [`Auth`].
+#[derive(Clone, Debug, Default)]
+struct Gate(Option<Arc<Login>>);
+
+impl Gate {
+    fn wrap(&self, router: axum::Router) -> axum::Router {
         match &self.0 {
             Some(login) => router.layer(axum::middleware::from_fn_with_state(Arc::clone(login), authenticate)),
             None => router,
@@ -195,30 +206,31 @@ struct Access(Option<Arc<Grants>>);
 struct Grants {
     users: RwLock<BTreeMap<String, Vec<String>>>,
     announcer: Announcer,
+    gate: Gate,
 }
 
 impl Extension for Access {
     type Config = AccessConfig;
 
-    async fn init(&mut self, init: ExtensionInit<AccessConfig>, _: &mut Hub) -> Result<(), String> {
+    async fn init(&mut self, init: ExtensionInit<AccessConfig>, hub: &mut Hub) -> Result<(), String> {
         self.0 = Some(Arc::new(Grants {
             users: RwLock::new(init.config.access),
             announcer: init.announcer,
+            gate: hub.require()?,
         }));
         Ok(())
     }
 
-    fn route(&self, router: axum::Router) -> axum::Router {
-        let Some(grants) = self.0.clone() else {
-            return router;
-        };
+    fn routes(&self) -> Option<axum::Router> {
+        let grants = self.0.clone()?;
+        let gate = grants.gate.clone();
         let grant = move |users: String| async move {
             let users = serde_json::from_str(&users).expect("the test sends grants");
             *grants.users.write().expect("grants lock") = users;
             grants.announcer.tools_changed();
             StatusCode::NO_CONTENT
         };
-        router.route("/grants", put(grant))
+        Some(gate.wrap(axum::Router::new().route("/grants", put(grant))))
     }
 
     fn guard(&self) -> Option<Arc<dyn CallGuard>> {
@@ -309,6 +321,7 @@ struct Console {
     editor: watch::Sender<(i64, String)>,
     settled: Arc<Mutex<Option<ReloadOutcome>>>,
     trail: Arc<Trail>,
+    gate: Gate,
     running: Option<Arc<ExtensionInit<()>>>,
 }
 
@@ -318,6 +331,7 @@ impl Console {
             editor: store.editor.clone(),
             settled: Arc::clone(&store.settled),
             trail: Arc::default(),
+            gate: Gate::default(),
             running: None,
         }
     }
@@ -331,15 +345,17 @@ impl Extension for Console {
             return Err("console: needs the http transport".to_owned());
         }
         self.running = Some(Arc::new(init));
-        hub.provide(Arc::clone(&self.trail))
+        self.trail = hub.require()?;
+        self.gate = hub.require()?;
+        Ok(())
     }
 
     fn observer(&self) -> Option<Arc<dyn CallObserver>> {
         Some(Arc::clone(&self.trail) as Arc<dyn CallObserver>)
     }
 
-    fn route(&self, router: axum::Router) -> axum::Router {
-        let running = self.running.clone().expect("init runs before route");
+    fn routes(&self) -> Option<axum::Router> {
+        let running = self.running.clone().expect("init runs before routes");
         let drafts = running.drafts.clone();
         let settled = Arc::clone(&self.settled);
         let trail = Arc::clone(&self.trail);
@@ -367,7 +383,7 @@ impl Extension for Console {
                 Err(error) => error.to_string(),
             }
         };
-        let running = self.running.clone().expect("init runs before route");
+        let running = self.running.clone().expect("init runs before routes");
         // Tests a draft: the first source on another file.
         let probe = move |file: String| async move {
             let mut draft = running.live.borrow().sources[0].clone();
@@ -377,10 +393,11 @@ impl Extension for Console {
                 Err(error) => error.kind(),
             }
         };
-        router
+        let pages = axum::Router::new()
             .route("/console", get(show).put(edit))
             .route("/console/check", post(check))
-            .route("/console/probe", post(probe))
+            .route("/console/probe", post(probe));
+        Some(self.gate.wrap(pages))
     }
 
     async fn close(&self, _: tokio::time::Instant) {

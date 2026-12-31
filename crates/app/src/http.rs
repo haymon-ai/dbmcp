@@ -691,8 +691,8 @@ mod tests {
     impl Extension for Metadata {
         type Config = ();
 
-        fn route(&self, router: axum::Router) -> axum::Router {
-            router.route("/metadata", axum::routing::get(|| async { "metadata" }))
+        fn routes(&self) -> Option<axum::Router> {
+            Some(axum::Router::new().route("/metadata", axum::routing::get(|| async { "metadata" })))
         }
     }
 
@@ -725,15 +725,20 @@ mod tests {
         }
     }
 
+    impl Doorman {
+        fn contribution(self) -> Contribution {
+            let on = self.on;
+            Contributor::new(Arc::new(self), on).read()
+        }
+    }
+
     /// The status and body of an `initialize` presenting `token` to `doorman` beside [`TEST_TOKEN`].
     async fn knock(doorman: Doorman, token: &str) -> (StatusCode, String) {
         let request = mcp_post("/mcp/")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(INITIALIZE))
             .expect("build request");
-        let on = doorman.on;
-        let contribution = Contributor::new(Arc::new(doorman), on).read();
-        send(router_with_token(vec![contribution]).await, request).await
+        send(router_with_token(vec![doorman.contribution()]).await, request).await
     }
 
     #[tokio::test]
@@ -752,6 +757,64 @@ mod tests {
 
         let (status, body) = knock(Doorman { on: false }, TEST_TOKEN).await;
         assert_eq!(status, StatusCode::OK, "body={body}");
+    }
+
+    /// [`Metadata`] plugged in before and after a tagging layer and a bearer check.
+    fn either_order() -> [Vec<Contribution>; 2] {
+        let doorman = || Doorman { on: true }.contribution();
+        [
+            vec![contribution(Metadata), contribution(Tag("layer")), doorman()],
+            vec![contribution(Tag("layer")), doorman(), contribution(Metadata)],
+        ]
+    }
+
+    #[tokio::test]
+    async fn an_extension_page_skips_every_mcp_layer_in_either_order() {
+        for (order, contributions) in either_order().into_iter().enumerate() {
+            let router = router_with_token(contributions).await;
+
+            let response = router
+                .clone()
+                .oneshot(probe("/metadata", "localhost"))
+                .await
+                .expect("oneshot");
+
+            assert_eq!(response.status(), StatusCode::OK, "order={order}");
+            assert!(response.headers().get("x-order").is_none(), "order={order}");
+
+            let request = mcp_post("/mcp/").body(Body::from(INITIALIZE)).expect("build request");
+            let (status, body) = send(router, request).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "order={order} body={body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_path_stays_inside_every_mcp_layer_beside_a_page() {
+        for (order, contributions) in either_order().into_iter().enumerate() {
+            let router = router_with_token(contributions).await;
+
+            let (status, body) = send(router, probe("/nowhere", "localhost")).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "order={order} body={body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_extension_page_keeps_the_host_and_origin_check_in_either_order() {
+        for (order, contributions) in either_order().into_iter().enumerate() {
+            let router = router_with_token(contributions).await;
+            let mut foreign = probe("/metadata", "localhost");
+            foreign
+                .headers_mut()
+                .insert(header::ORIGIN, HeaderValue::from_static("https://evil.example"));
+
+            for request in [probe("/metadata", "evil.example"), foreign] {
+                let (status, body) = send(router.clone(), request).await;
+
+                assert_eq!(status, StatusCode::FORBIDDEN, "order={order} body={body}");
+            }
+        }
     }
 
     /// The status of `/mcp` as rmcp alone checks it, and of an extension's route.
@@ -894,8 +957,8 @@ mod tests {
     impl Extension for Fallback {
         type Config = ();
 
-        fn route(&self, router: axum::Router) -> axum::Router {
-            router.fallback(|| async { "page" })
+        fn routes(&self) -> Option<axum::Router> {
+            Some(axum::Router::new().fallback(|| async { "page" }))
         }
     }
 
