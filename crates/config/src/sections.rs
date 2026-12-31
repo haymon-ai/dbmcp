@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use dbmcp_types::Config;
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::de::DeserializeOwned;
@@ -23,6 +24,14 @@ pub trait Configuration: DeserializeOwned + JsonSchema {
     /// Runs in [`Sections::take`]. The default finds none.
     fn validate(&self, errors: &mut Vec<String>) {
         let _ = errors;
+    }
+
+    /// As [`Configuration::validate`], for rules that read the dbmcp config `global`.
+    ///
+    /// Runs after `validate`. `global.sources` lacks broken entries and a
+    /// catalog's sources. The default finds none.
+    fn validate_with(&self, global: &Config, errors: &mut Vec<String>) {
+        let _ = (global, errors);
     }
 }
 
@@ -132,17 +141,16 @@ impl Sections {
         };
     }
 
-    /// Deserializes `E` from its sections, then runs [`Configuration::validate`].
+    /// Deserializes `E`, then runs [`Configuration::validate`] and [`Configuration::validate_with`].
     ///
     /// # Errors
     ///
-    /// A value-free reason led by `E`'s section names, or every
-    /// [`Configuration::validate`] finding joined by `; `.
+    /// A value-free reason led by `E`'s section names, or every finding joined by `; `.
     ///
     /// # Panics
     ///
     /// Panics as [`fragment`] does.
-    pub fn take<E: Configuration>(&self) -> Result<E, String> {
+    pub fn take<E: Configuration>(&self, global: &Config) -> Result<E, String> {
         let fragment = fragment::<E>();
         let keys = fragment["properties"].as_object().expect("fragment properties");
         // `()` deserializes from null only.
@@ -167,6 +175,7 @@ impl Sections {
         })?;
         let mut errors = Vec::new();
         config.validate(&mut errors);
+        config.validate_with(global, &mut errors);
         if errors.is_empty() {
             Ok(config)
         } else {
@@ -208,6 +217,7 @@ pub(crate) fn combine(fragments: &[Value]) -> Map<String, Value> {
 mod tests {
     use std::fs;
 
+    use dbmcp_types::Transport;
     use serde::Deserialize;
     use tempfile::TempDir;
 
@@ -233,6 +243,26 @@ mod tests {
         fn validate(&self, errors: &mut Vec<String>) {
             if self.two == Some(0) {
                 errors.push("two: must not be zero".to_owned());
+            }
+        }
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Hook {
+        hook: Option<u8>,
+    }
+
+    impl Configuration for Hook {
+        fn validate(&self, errors: &mut Vec<String>) {
+            if self.hook == Some(0) {
+                errors.push("hook: must not be zero".to_owned());
+            }
+        }
+
+        fn validate_with(&self, global: &Config, errors: &mut Vec<String>) {
+            if self.hook.is_some() && global.transport != Transport::Http {
+                errors.push("hook: needs transport: http".to_owned());
             }
         }
     }
@@ -322,6 +352,15 @@ mod tests {
         (dir, options)
     }
 
+    fn loaded(yaml: &str) -> Config {
+        let (_dir, options) = options(&[("dbmcp.yaml", yaml)]);
+        load(&options).expect("loads").config
+    }
+
+    fn global() -> Config {
+        loaded("")
+    }
+
     fn sections(value: Value) -> Sections {
         let Value::Object(map) = value else {
             unreachable!("an object literal");
@@ -331,9 +370,9 @@ mod tests {
 
     #[test]
     fn each_owner_takes_only_its_own_sections() {
-        let sections = sections(serde_json::json!({ "one": "a", "two": 2 }));
-        assert_eq!(sections.take::<One>().expect("one").one.as_deref(), Some("a"));
-        assert_eq!(sections.take::<Two>().expect("two").two, Some(2));
+        let (sections, global) = (sections(serde_json::json!({ "one": "a", "two": 2 })), global());
+        assert_eq!(sections.take::<One>(&global).expect("one").one.as_deref(), Some("a"));
+        assert_eq!(sections.take::<Two>(&global).expect("two").two, Some(2));
     }
 
     #[test]
@@ -347,7 +386,7 @@ mod tests {
     #[test]
     fn take_errors_are_value_free() {
         let error = sections(serde_json::json!({ "two": "s3cret" }))
-            .take::<Two>()
+            .take::<Two>(&global())
             .expect_err("a string is no u8");
         assert_eq!(error, "two: a value does not match its type");
     }
@@ -355,9 +394,21 @@ mod tests {
     #[test]
     fn take_runs_validate() {
         let error = sections(serde_json::json!({ "two": 0 }))
-            .take::<Two>()
+            .take::<Two>(&global())
             .expect_err("zero is refused");
         assert_eq!(error, "two: must not be zero");
+    }
+
+    #[test]
+    fn take_runs_validate_with_on_the_global_config() {
+        let (stdio, http) = (global(), loaded("transport: http\n"));
+        let zero = sections(serde_json::json!({ "hook": 0 }));
+
+        assert_eq!(
+            zero.take::<Hook>(&stdio).expect_err("both refuse"),
+            "hook: must not be zero; hook: needs transport: http"
+        );
+        assert_eq!(zero.take::<Hook>(&http).expect_err("zero"), "hook: must not be zero");
     }
 
     #[test]
@@ -372,7 +423,7 @@ mod tests {
     fn unit_owns_no_sections() {
         assert_eq!(fragment::<()>(), serde_json::json!({ "properties": {} }));
         sections(serde_json::json!({ "one": "a" }))
-            .take::<()>()
+            .take::<()>(&global())
             .expect("unit takes nothing");
     }
 
@@ -414,8 +465,12 @@ mod tests {
             ),
         ]);
         options.environment.insert("AUDIENCE".into(), "b".into());
-        let (_, sections) = load_with(&options, &[fragment::<Auth>()]).expect("loads");
-        let auth = sections.take::<Auth>().expect("auth").auth.expect("auth: is set");
+        let (loaded, sections) = load_with(&options, &[fragment::<Auth>()]).expect("loads");
+        let auth = sections
+            .take::<Auth>(&loaded.config)
+            .expect("auth")
+            .auth
+            .expect("auth: is set");
         assert_eq!(auth.issuer.as_deref(), Some("a"), "null is a no-op");
         assert_eq!(auth.audience.as_deref(), Some("b"), "later file wins, interpolated");
         assert_eq!(auth.groups, Some(vec!["z".to_owned()]), "lists replace");
@@ -440,15 +495,18 @@ mod tests {
     #[test]
     fn an_empty_mapping_section_is_set() {
         let (_dir, options) = options(&[("dbmcp.yaml", "auth: {}\n")]);
-        let (_, sections) = load_with(&options, &[fragment::<Auth>()]).expect("loads");
-        assert!(sections.take::<Auth>().expect("auth").auth.is_some());
+        let (loaded, sections) = load_with(&options, &[fragment::<Auth>()]).expect("loads");
+        assert!(sections.take::<Auth>(&loaded.config).expect("auth").auth.is_some());
     }
 
     #[test]
     fn a_null_section_that_is_no_mapping_is_unset() {
         let (_dir, options) = options(&[("a.yaml", "one: a\n"), ("b.yaml", "one:\n")]);
-        let (_, sections) = load_with(&options, &[fragment::<One>()]).expect("loads");
-        assert_eq!(sections.take::<One>().expect("one").one.as_deref(), Some("a"));
+        let (loaded, sections) = load_with(&options, &[fragment::<One>()]).expect("loads");
+        assert_eq!(
+            sections.take::<One>(&loaded.config).expect("one").one.as_deref(),
+            Some("a")
+        );
     }
 
     #[test]
@@ -472,8 +530,14 @@ mod tests {
     #[test]
     fn without_fragments_sections_are_empty() {
         let (_dir, options) = options(&[]);
-        let (_, sections) = load_with(&options, &[]).expect("loads");
-        assert!(sections.take::<Auth>().expect("nothing set").auth.is_none());
+        let (loaded, sections) = load_with(&options, &[]).expect("loads");
+        assert!(
+            sections
+                .take::<Auth>(&loaded.config)
+                .expect("nothing set")
+                .auth
+                .is_none()
+        );
     }
 
     #[test]
@@ -489,9 +553,9 @@ mod tests {
             ("a.yaml", "strict:\n  issuer: a\n  audience: a\n"),
             ("b.yaml", "strict:\n  audience: b\n"),
         ]);
-        let (_, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
+        let (loaded, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
         let strict = sections
-            .take::<Strict>()
+            .take::<Strict>(&loaded.config)
             .expect("strict")
             .strict
             .expect("strict: is set");
@@ -501,8 +565,10 @@ mod tests {
     #[test]
     fn a_required_field_missing_after_the_merge_is_refused_by_take() {
         let (_dir, options) = options(&[("a.yaml", "strict:\n  issuer: a\n")]);
-        let (_, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
-        let error = sections.take::<Strict>().expect_err("audience is missing");
+        let (loaded, sections) = load_with(&options, &[fragment::<Strict>()]).expect("loads");
+        let error = sections
+            .take::<Strict>(&loaded.config)
+            .expect_err("audience is missing");
         assert_eq!(error, "strict: missing field `audience`");
     }
 

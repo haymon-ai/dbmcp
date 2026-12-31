@@ -1195,6 +1195,46 @@ pub(crate) mod tests {
         assert_eq!(tools(&fixture.server).await, ["explain", "objects", "read"]);
     }
 
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Keyed {
+        keyed: Option<Vec<String>>,
+    }
+
+    impl Configuration for Keyed {
+        fn validate_with(&self, global: &Config, errors: &mut Vec<String>) {
+            let served = |id: &String| global.sources.iter().any(|source| source.id.as_str() == id);
+            if !self.keyed.iter().flatten().all(served) {
+                errors.push("keyed: names a source the config does not serve".to_owned());
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct Keyer;
+
+    impl Extension for Keyer {
+        type Config = Keyed;
+    }
+
+    #[tokio::test]
+    async fn a_section_the_reloaded_global_config_refuses_refuses_the_reload() {
+        let keyed = |ids: &[&str]| format!("{}keyed: [crm]\n", sqlite(ids));
+        let mut fixture = Fixture::extended(&keyed(&["sales", "crm"]), vec![plug(Keyer)]).await;
+
+        let refused = fixture
+            .reload(&keyed(&["sales"]))
+            .await
+            .expect_err("a restart would fail on it");
+
+        assert_eq!(
+            refused.to_string(),
+            "invalid settings: keyed: names a source the config does not serve"
+        );
+        assert_eq!(refused.kind(), ReloadError::Load);
+        fixture.reload(&keyed(&["crm"])).await.expect("crm is served");
+    }
+
     #[tokio::test]
     async fn a_restart_only_refusal_also_names_the_pending_extension_sections() {
         let mut fixture = Fixture::extended(&sqlite(&["sales"]), vec![plug(Greeter)]).await;

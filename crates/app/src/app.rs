@@ -148,7 +148,7 @@ impl App {
     /// Checks the config of `options` without serving it.
     ///
     /// Loads it with the [`storage`](App::storage)'s documents and runs each
-    /// extension's [`Configuration::validate`](crate::Configuration::validate).
+    /// extension's checks in [`Sections::take`](crate::Sections::take).
     /// It runs no [`Extension::init`], connects to nothing and loads no NER model,
     /// so a start can still fail on those. It refuses a model whose files are
     /// missing, and a non-loopback bind no extension's sections authenticate.
@@ -161,7 +161,7 @@ impl App {
     ///
     /// # Panics
     ///
-    /// Panics outside a Tokio runtime, or if a `validate` does.
+    /// Panics outside a Tokio runtime, or if an extension's check does.
     pub async fn check(&self, mut options: LoadOptions) -> Result<(Loaded, Sections), CheckError> {
         let documents = match &self.storage {
             Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
@@ -333,7 +333,7 @@ impl App {
         let unkept: Vec<String> = self
             .extensions
             .iter_mut()
-            .filter_map(|extension| extension.check(&sections).err())
+            .filter_map(|extension| extension.check(&sections, &loaded.config).err())
             .collect();
         if !unkept.is_empty() {
             return Err(refused("invalid settings", unkept));
@@ -533,6 +533,31 @@ mod tests {
             Ok(())
         }
     }
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Webhook {
+        webhook: Option<bool>,
+    }
+
+    impl Configuration for Webhook {
+        fn validate_with(&self, global: &Config, errors: &mut Vec<String>) {
+            if self.webhook.is_some() && global.transport != Transport::Http {
+                errors.push("webhook: needs transport: http".to_owned());
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct Webhooks;
+
+    impl Extension for Webhooks {
+        type Config = Webhook;
+    }
+
+    const WEBHOOK: &str = "webhook: true\n";
+
+    const HTTP_WEBHOOK: &str = "transport: http\nwebhook: true\n";
 
     #[test]
     fn config_schema_names_each_extensions_sections_in_plug_in_order() {
@@ -874,6 +899,14 @@ mod tests {
     }
 
     #[test]
+    fn a_section_refused_by_the_global_config_fails_the_start() {
+        let error = prepare(&mut app().extension(Webhooks), WEBHOOK).expect_err("refused");
+
+        assert_eq!(error.to_string(), "invalid settings: webhook: needs transport: http");
+        prepare(&mut app().extension(Webhooks), HTTP_WEBHOOK).expect("http serves it");
+    }
+
+    #[test]
     fn a_refused_init_fails_the_start_in_plug_in_order() {
         let seen = Arc::default();
         let last = Listener::default();
@@ -1125,6 +1158,16 @@ mod tests {
             error.warnings()[0].reason.contains("DBMCP_TEST_UNSET_VARIABLE"),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_check_refuses_a_section_the_global_config_refuses() {
+        let app = app().extension(Webhooks);
+
+        let error = checked(&app, WEBHOOK).expect_err("refused");
+
+        assert_eq!(error.to_string(), "invalid settings: webhook: needs transport: http");
+        checked(&app, HTTP_WEBHOOK).expect("http serves it");
     }
 
     #[test]

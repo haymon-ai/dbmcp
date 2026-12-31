@@ -118,6 +118,12 @@ impl Configuration for AuthConfig {
             errors.push("auth.token: must not be empty".to_owned());
         }
     }
+
+    fn validate_with(&self, global: &Config, errors: &mut Vec<String>) {
+        if self.auth.is_some() && global.transport != Transport::Http {
+            errors.push("auth: needs transport: http".to_owned());
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -773,6 +779,10 @@ fn a_downstream_build_serves_its_sections_routes_and_storage() -> ExitCode {
     assert_eq!(
         server.draft("auth:\n  token: ''\n"),
         "invalid settings: auth.token: must not be empty"
+    );
+    assert_eq!(
+        server.draft("transport: stdio\n"),
+        "invalid settings: auth: needs transport: http"
     );
 
     // A draft is probed without being served.
