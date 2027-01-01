@@ -55,7 +55,6 @@ pub struct App {
 
     pub(crate) homepage: Option<&'static str>,
 
-    /// Moves into [`Start::stored`] once the extensions initialised.
     pub(crate) stored: Stored,
 
     catalog: Option<Attached>,
@@ -249,8 +248,6 @@ impl App {
     }
 
     /// Loads the storage and the config, then starts tracing.
-    ///
-    /// Once the storage fell back, its fallback replaces the newest stored documents.
     pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         options.catalog = self.catalog.is_some();
         let given = std::mem::take(&mut options.documents);

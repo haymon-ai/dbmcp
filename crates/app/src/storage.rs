@@ -9,7 +9,6 @@ use futures_util::FutureExt as _;
 use tokio::time::Instant;
 use tracing::{info, warn};
 
-use crate::error::ErrorKind;
 use crate::outcome::ReloadOutcome;
 use crate::reload::INTERVAL;
 
@@ -72,9 +71,6 @@ pub trait Storage: Debug + Send + Sync + 'static {
 }
 
 /// The documents outside the config files, and the [`Storage`] they come from.
-///
-/// Held from [`App::storage`](crate::App::storage) on: the start reads its
-/// documents here, falls back here at most once, and the reloads poll it.
 #[derive(Debug)]
 pub(crate) struct Stored {
     storage: Option<Box<dyn Storage>>,
@@ -91,8 +87,6 @@ pub(crate) struct Stored {
     unsettled: bool,
     /// Why the start took the fallback.
     left: Option<&'static str>,
-    /// The fallback was asked for.
-    asked: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -116,16 +110,10 @@ impl Stored {
             load: Load::Current,
             unsettled: exists,
             left: None,
-            asked: false,
         }
     }
 
-    /// The documents a start reads: the storage's newest, its fallback once
-    /// [`fall_back`](Self::fall_back) took it, or `given` without a storage.
-    ///
-    /// # Errors
-    ///
-    /// The storage's value-free reason.
+    /// The start's documents: the fallback once taken, else the storage's newest, else `given`.
     pub(crate) async fn start_documents(&mut self, given: Vec<Document>) -> Result<Vec<Document>, String> {
         match &self.storage {
             None => self.documents = given,
@@ -140,15 +128,10 @@ impl Stored {
         Ok(self.documents.clone())
     }
 
-    /// Asks the storage once for its fallback, after a start on the newest documents failed with `error`.
+    /// Takes the storage's fallback after a start failed for `left`; `true` if there is one.
     ///
-    /// `true` when the next [`start_documents`](Self::start_documents) returns it.
-    /// A panic in [`Storage::fallback`] counts as no fallback; its payload may quote
-    /// values, so it is dropped unread.
-    pub(crate) async fn fall_back(&mut self, error: &ErrorKind) -> bool {
-        if std::mem::replace(&mut self.asked, true) {
-            return false;
-        }
+    /// A panic in it counts as `None`; its payload may quote values, so it is dropped unread.
+    pub(crate) async fn fall_back(&mut self, left: &'static str) -> bool {
         let Some(storage) = &self.storage else {
             return false;
         };
@@ -162,7 +145,7 @@ impl Stored {
             return false;
         };
         self.documents = documents;
-        self.left = Some(left(error));
+        self.left = Some(left);
         true
     }
 
@@ -171,8 +154,7 @@ impl Stored {
         self.left
     }
 
-    /// The storage's documents, loaded once more without changing what was last read;
-    /// `None` without a storage.
+    /// Loads the storage without changing what was last read; `None` without one.
     pub(crate) async fn read(&self) -> Option<Result<Vec<Document>, String>> {
         Some(self.storage.as_ref()?.load().await)
     }
@@ -244,8 +226,7 @@ impl Stored {
         Ok(self.documents.clone())
     }
 
-    /// Settles the start once the transport listens. `broken`: ids of the broken sources.
-    /// On the fallback, no reload settles until the next change.
+    /// `broken`: ids of the broken sources. On the fallback, no reload settles until the next change.
     pub(crate) fn listened(&mut self, broken: Vec<String>) {
         let pending_restart = Vec::new();
         self.settled(&match self.left {
@@ -266,19 +247,6 @@ impl Stored {
             storage.settled(outcome);
         }
         self.unsettled &= !matches!(outcome, ReloadOutcome::Applied { .. });
-    }
-}
-
-/// Why a start left the stored documents, as logged and settled: value-free.
-pub(crate) fn left(error: &ErrorKind) -> &'static str {
-    match error {
-        ErrorKind::Storage(_) => "storage",
-        ErrorKind::Refused { class: "extension", .. } => "extension",
-        ErrorKind::Panicked => "panicked",
-        ErrorKind::Config(_) | ErrorKind::Refused { .. } | ErrorKind::Source(_) | ErrorKind::Unserved { .. } => "load",
-        ErrorKind::Transport(_) | ErrorKind::Bind(_) | ErrorKind::Io(_) | ErrorKind::Task | ErrorKind::Catalog(_) => {
-            "start"
-        }
     }
 }
 
@@ -389,20 +357,19 @@ pub(crate) mod tests {
         }
     }
 
-    /// Loads `newest` at revision 7, then `older` as its fallback; counts the calls
-    /// and records how each load settled.
+    /// Loads `newest` at revision 7, offers `older` as its fallback, and records each fallback call and settle.
     #[derive(Debug)]
-    struct Fallback {
+    pub(crate) struct Fallback {
         newest: Result<&'static str, &'static str>,
         older: Option<&'static str>,
         panics: bool,
         revisions: Arc<AtomicUsize>,
-        calls: Arc<AtomicUsize>,
-        settled: Arc<Mutex<Vec<ReloadOutcome>>>,
+        pub(crate) calls: Arc<AtomicUsize>,
+        pub(crate) settled: Arc<Mutex<Vec<ReloadOutcome>>>,
     }
 
     impl Fallback {
-        fn new(newest: Result<&'static str, &'static str>, older: Option<&'static str>) -> Self {
+        pub(crate) fn new(newest: Result<&'static str, &'static str>, older: Option<&'static str>) -> Self {
             Self {
                 newest,
                 older,
@@ -441,18 +408,10 @@ pub(crate) mod tests {
         vec![Document::new("stored.yaml", text)]
     }
 
-    fn refused(kind: &'static str) -> ReloadOutcome {
+    pub(crate) fn refused(kind: &'static str) -> ReloadOutcome {
         ReloadOutcome::Refused {
             kind,
             pending_restart: Vec::new(),
-        }
-    }
-
-    fn load_failed() -> ErrorKind {
-        ErrorKind::Refused {
-            class: "invalid settings",
-            problems: Vec::new(),
-            warnings: Vec::new(),
         }
     }
 
@@ -483,7 +442,7 @@ pub(crate) mod tests {
         let mut stored = Stored::new(Some(Box::new(storage)));
 
         let failed = stored.start_documents(Vec::new()).await.expect_err("the load fails");
-        assert!(stored.fall_back(&ErrorKind::Storage(failed)).await);
+        assert!(stored.fall_back(ErrorKind::Storage(failed).left()).await);
         let read = stored.start_documents(Vec::new()).await;
         stored.listened(Vec::new());
 
@@ -499,19 +458,6 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_fallback_is_asked_at_most_once() {
-        let storage = Fallback::new(Ok("newest"), Some("older"));
-        let calls = Arc::clone(&storage.calls);
-        let mut stored = Stored::new(Some(Box::new(storage)));
-
-        assert!(stored.fall_back(&load_failed()).await);
-        assert!(!stored.fall_back(&load_failed()).await);
-
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(stored.fell_back(), Some("load"));
-    }
-
-    #[tokio::test]
     async fn no_fallback_or_a_panicking_one_keeps_the_newest_documents() {
         for panics in [false, true] {
             let mut storage = Fallback::new(Ok("newest"), None);
@@ -519,7 +465,7 @@ pub(crate) mod tests {
             let mut stored = Stored::new(Some(Box::new(storage)));
             stored.start_documents(Vec::new()).await.expect("loads");
 
-            assert!(!stored.fall_back(&load_failed()).await, "panics: {panics}");
+            assert!(!stored.fall_back("load").await, "panics: {panics}");
 
             assert_eq!(stored.fell_back(), None);
             assert_eq!(stored.start_documents(Vec::new()).await, Ok(documents("newest")));
@@ -531,7 +477,7 @@ pub(crate) mod tests {
         let mut stored = Stored::new(None);
 
         assert_eq!(stored.start_documents(documents("given")).await, Ok(documents("given")));
-        assert!(!stored.fall_back(&load_failed()).await);
+        assert!(!stored.fall_back("load").await);
         assert_eq!(stored.read().await, None);
         assert_eq!(stored.documents().await, Ok(documents("given")));
     }
@@ -541,7 +487,7 @@ pub(crate) mod tests {
         let storage = Fallback::new(Ok("newest"), Some("older"));
         let settled = Arc::clone(&storage.settled);
         let mut stored = Stored::new(Some(Box::new(storage)));
-        assert!(stored.fall_back(&load_failed()).await);
+        assert!(stored.fall_back("load").await);
 
         stored.listened(Vec::new());
         stored.settled(&APPLIED);

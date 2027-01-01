@@ -44,7 +44,6 @@ use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
 use crate::reload::{self, Reloader, Start, blocking};
 use crate::spare::Spare;
-use crate::storage;
 use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -432,16 +431,13 @@ impl Retry {
     async fn after(&mut self, app: &mut App, error: ErrorKind, stage: Stage) -> State {
         match std::mem::replace(self, Self::Spent) {
             Self::Ready(options) => {
-                if app.stored.fall_back(&error).await {
+                if app.stored.fall_back(error.left()).await {
                     *self = Self::Retrying(error, stage);
                     return State::Starting(Starting::Loading(Box::new(options)));
                 }
             }
             Self::Retrying(first, first_stage) => {
-                warn!(
-                    left = storage::left(&error),
-                    "the storage's fallback failed to start too"
-                );
+                warn!(left = error.left(), "the storage's fallback failed to start too");
                 return State::Ended(End::failed(first, first_stage));
             }
             Self::Spent => {}
@@ -770,7 +766,7 @@ mod tests {
     use crate::ReloadOutcome;
     use crate::reload::tests::APPLIED;
     use crate::sources::tests::{configured, http_config, sqlite, sqlite_memory};
-    use crate::storage::tests::Recording;
+    use crate::storage::tests::{Fallback, Recording, refused};
     use crate::storage::{BoxFuture, Storage};
 
     impl Seed {
@@ -885,7 +881,6 @@ mod tests {
             hotreload: storage.is_some(),
         };
         Start {
-            // No revision yet, so the storage's first read is a change.
             stored: Stored::new(storage),
             ..Start::for_test(config)
         }
@@ -1390,50 +1385,6 @@ mod tests {
         assert!(dbmcp_testing::net::is_free(port), "the transport let go of its port");
     }
 
-    /// Loads `newest`, offers `older` as its fallback, and records each fallback call and settle.
-    #[derive(Debug)]
-    struct Fallback {
-        newest: Result<&'static str, &'static str>,
-        older: Option<&'static str>,
-        calls: Arc<AtomicUsize>,
-        settled: Arc<Mutex<Vec<ReloadOutcome>>>,
-    }
-
-    impl Fallback {
-        fn new(newest: Result<&'static str, &'static str>, older: Option<&'static str>) -> Self {
-            Self {
-                newest,
-                older,
-                calls: Arc::default(),
-                settled: Arc::default(),
-            }
-        }
-    }
-
-    impl Storage for Fallback {
-        fn load(&self) -> BoxFuture<'_, Result<Vec<Document>, String>> {
-            let newest = self
-                .newest
-                .map(|text| vec![Document::new("stored.yaml", text)])
-                .map_err(str::to_owned);
-            Box::pin(async move { newest })
-        }
-
-        fn revision(&self) -> BoxFuture<'_, Result<i64, String>> {
-            Box::pin(async { Ok(0) })
-        }
-
-        fn settled(&self, outcome: &ReloadOutcome) {
-            self.settled.lock().expect("settled lock").push(outcome.clone());
-        }
-
-        fn fallback(&self) -> BoxFuture<'_, Option<Vec<Document>>> {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            let older = self.older.map(|text| vec![Document::new("stored.yaml", text)]);
-            Box::pin(async move { older })
-        }
-    }
-
     #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
     struct PickySections {
         picky: Option<bool>,
@@ -1497,13 +1448,6 @@ mod tests {
         assert!(!serving.is_finished(), "the start serves: {:?}", serving.await);
         serving.abort();
         settled.lock().expect("settled lock").clone()
-    }
-
-    fn refused(kind: &'static str) -> ReloadOutcome {
-        ReloadOutcome::Refused {
-            kind,
-            pending_restart: Vec::new(),
-        }
     }
 
     const VALID: &str = "log_level: warn\n";
