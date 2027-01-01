@@ -44,6 +44,7 @@ use crate::observers::Observers;
 use crate::phase::{self, Conditions, Phase, Status};
 use crate::reload::{self, Reloader, Start, blocking};
 use crate::spare::Spare;
+use crate::storage;
 use crate::{App, announcer, http, stdio};
 
 /// The time a stop request allows before a hard kill (Docker's default).
@@ -248,7 +249,7 @@ async fn transport(
 /// The lifecycle loop, from `state` until it ends; publishes each state on `app`'s status.
 async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
     let mut retry = match &state {
-        State::Starting(Starting::Loading(options)) if app.storage.is_some() => Retry::Ready((**options).clone()),
+        State::Starting(Starting::Loading(options)) if app.stored.exists() => Retry::Ready((**options).clone()),
         State::Starting(_) | State::Live(_) | State::Ended(_) => Retry::Spent,
     };
     loop {
@@ -263,7 +264,7 @@ async fn drive(app: &mut App, mut state: State) -> Result<(), ErrorKind> {
                 if !falls_back {
                     retry = Retry::Spent;
                 }
-                let advanced = AssertUnwindSafe(starting.advance(app, retry.left()))
+                let advanced = AssertUnwindSafe(starting.advance(app))
                     .catch_unwind()
                     .await
                     .unwrap_or_else(|_| {
@@ -399,10 +400,9 @@ impl Starting {
         }
     }
 
-    /// `left`: why the newest stored documents failed, once `Loading` holds the fallback.
-    async fn advance(self, app: &mut App, left: Option<&'static str>) -> Result<State, ErrorKind> {
+    async fn advance(self, app: &mut App) -> Result<State, ErrorKind> {
         Ok(match self {
-            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options, left).await?))),
+            Self::Loading(options) => State::Starting(Self::Initialising(Box::new(app.load(*options).await?))),
             Self::Initialising(init) => {
                 let (start, seed, contributions) = app.initialise(*init).await?;
                 State::Starting(Self::Building(Box::new(start), Box::new(seed), contributions))
@@ -428,43 +428,25 @@ enum Retry {
 }
 
 impl Retry {
-    fn left(&self) -> Option<&'static str> {
-        match self {
-            Self::Retrying(error, _) => Some(left(error)),
-            Self::Ready(_) | Self::Spent => None,
-        }
-    }
-
     /// The state after a start step failed with `error` at `stage`.
-    async fn after(&mut self, app: &App, error: ErrorKind, stage: Stage) -> State {
+    async fn after(&mut self, app: &mut App, error: ErrorKind, stage: Stage) -> State {
         match std::mem::replace(self, Self::Spent) {
-            Self::Ready(mut options) => {
-                if let Some(documents) = app.fallback().await {
-                    options.documents = documents;
+            Self::Ready(options) => {
+                if app.stored.fall_back(&error).await {
                     *self = Self::Retrying(error, stage);
                     return State::Starting(Starting::Loading(Box::new(options)));
                 }
             }
             Self::Retrying(first, first_stage) => {
-                warn!(left = left(&error), "the storage's fallback failed to start too");
+                warn!(
+                    left = storage::left(&error),
+                    "the storage's fallback failed to start too"
+                );
                 return State::Ended(End::failed(first, first_stage));
             }
             Self::Spent => {}
         }
         State::Ended(End::failed(error, stage))
-    }
-}
-
-/// Why a start left the stored documents, as logged and settled: value-free.
-fn left(error: &ErrorKind) -> &'static str {
-    match error {
-        ErrorKind::Storage(_) => "storage",
-        ErrorKind::Refused { class: "extension", .. } => "extension",
-        ErrorKind::Panicked => "panicked",
-        ErrorKind::Config(_) | ErrorKind::Refused { .. } | ErrorKind::Source(_) | ErrorKind::Unserved { .. } => "load",
-        ErrorKind::Transport(_) | ErrorKind::Bind(_) | ErrorKind::Io(_) | ErrorKind::Task | ErrorKind::Catalog(_) => {
-            "start"
-        }
     }
 }
 
@@ -551,7 +533,7 @@ impl Live {
         let Self { serving, step } = self;
         let next = match step {
             Step::Listening => {
-                serving.reloader.started();
+                serving.reloader.listened();
                 Step::Up
             }
             Step::Up => match serving.advance().await {
@@ -904,7 +886,7 @@ mod tests {
         };
         Start {
             // No revision yet, so the storage's first read is a change.
-            stored: Stored::new(storage, Vec::new(), None),
+            stored: Stored::new(storage),
             ..Start::for_test(config)
         }
     }
@@ -1535,16 +1517,6 @@ mod tests {
 
         assert_eq!(outcomes, [refused("load")]);
         assert_eq!(calls.load(Ordering::Relaxed), 1);
-    }
-
-    #[tokio::test]
-    async fn a_failed_storage_load_starts_on_the_fallback() {
-        let storage = Fallback::new(Err("store unreachable"), Some(VALID));
-        let settled = Arc::clone(&storage.settled);
-
-        let outcomes = settles(crate::App::new("dbmcp", "0.0.0").storage(storage), &settled).await;
-
-        assert_eq!(outcomes, [refused("storage")]);
     }
 
     #[tokio::test]
@@ -2559,7 +2531,7 @@ mod tests {
         }
 
         pub(super) async fn start_with(mut app: App, options: LoadOptions) -> Serving {
-            let init = app.load(options, None).await.expect("the config loads");
+            let init = app.load(options).await.expect("the config loads");
             let (start, seed, contributions) = app.initialise(init).await.expect("the extensions initialise");
             let Ok(serving) = build(&app, start, seed, contributions).await else {
                 panic!("the build fails");

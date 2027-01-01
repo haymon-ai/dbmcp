@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use dbmcp_cli::Invocation;
-use dbmcp_config::{Document, LoadOptions, Loaded, Sections};
+use dbmcp_config::{LoadOptions, Loaded, Sections};
 use dbmcp_types::{LogLevel, Transport};
 use futures_util::FutureExt as _;
 use tokio::runtime::Runtime;
@@ -55,10 +55,8 @@ pub struct App {
 
     pub(crate) homepage: Option<&'static str>,
 
-    pub(crate) storage: Option<Box<dyn Storage>>,
-
-    /// Read before the storage's first load; a start on the fallback keeps it.
-    revision: Option<i64>,
+    /// Moves into [`Start::stored`] once the extensions initialised.
+    pub(crate) stored: Stored,
 
     catalog: Option<Attached>,
 
@@ -76,8 +74,7 @@ impl App {
             version,
             description: None,
             homepage: None,
-            storage: None,
-            revision: None,
+            stored: Stored::new(None),
             catalog: None,
             extensions: Vec::new(),
             status: watch::Sender::new(Status::STARTING),
@@ -99,7 +96,7 @@ impl App {
     /// Loads YAML read after the config files from `storage`; each change
     /// reloads the config unless `hotreload` is off.
     pub fn storage(mut self, storage: impl Storage) -> Self {
-        self.storage = Some(Box::new(storage));
+        self.stored = Stored::new(Some(Box::new(storage)));
         self
     }
 
@@ -163,8 +160,8 @@ impl App {
     ///
     /// Panics outside a Tokio runtime, or if an extension's check does.
     pub async fn check(&self, mut options: LoadOptions) -> Result<(Loaded, Sections), CheckError> {
-        let documents = match &self.storage {
-            Some(storage) => storage.load().await.map_err(CheckError::Storage)?,
+        let documents = match self.stored.read().await {
+            Some(read) => read.map_err(CheckError::Storage)?,
             None => std::mem::take(&mut options.documents),
         };
         options.catalog = self.catalog.is_some();
@@ -251,38 +248,15 @@ impl App {
         }
     }
 
-    /// The storage's fallback documents; `None` without a storage or a fallback.
-    ///
-    /// A panic in it counts as `None`; its payload may quote values, so it is dropped unread.
-    pub(crate) async fn fallback(&self) -> Option<Vec<Document>> {
-        let storage = self.storage.as_ref()?;
-        // Called inside the future, so a panic before it returns its future is caught too.
-        AssertUnwindSafe(async { storage.fallback().await })
-            .catch_unwind()
-            .await
-            .ok()
-            .flatten()
-    }
-
     /// Loads the storage and the config, then starts tracing.
     ///
-    /// `left`: why the newest stored documents failed; the storage's fallback is then in `options`.
-    pub(crate) async fn load(
-        &mut self,
-        mut options: LoadOptions,
-        left: Option<&'static str>,
-    ) -> Result<Initialise, ErrorKind> {
+    /// Once the storage fell back, its fallback replaces the newest stored documents.
+    pub(crate) async fn load(&mut self, mut options: LoadOptions) -> Result<Initialise, ErrorKind> {
         options.catalog = self.catalog.is_some();
-        if left.is_none()
-            && let Some(storage) = &self.storage
-        {
-            // Before the load, so a change during it is seen at the next poll.
-            self.revision = storage.revision().await.ok();
-            options.documents = storage.load().await.map_err(ErrorKind::Storage)?;
-        }
-        let documents = std::mem::take(&mut options.documents);
+        let given = std::mem::take(&mut options.documents);
+        let documents = self.stored.start_documents(given).await.map_err(ErrorKind::Storage)?;
         let drafts = Drafts::new(options, self.fragments(), self.checkers());
-        let loaded = drafts.read(documents.clone(), true).await;
+        let loaded = drafts.read(documents, true).await;
         // The log level is a setting, so logging starts once loading is done;
         // a failed load logs its warnings at the default level.
         let (log_level, warnings) = match &loaded {
@@ -290,7 +264,7 @@ impl App {
             Err(error) => (LogLevel::default(), &error.warnings),
         };
         logging::init(log_level);
-        if let Some(left) = left {
+        if let Some(left) = self.stored.fell_back() {
             warn!(
                 left,
                 "the newest stored config failed to start; starting with the storage's fallback"
@@ -304,11 +278,9 @@ impl App {
         let watched = Watched::new(&loaded.files);
         Ok(Initialise {
             drafts,
-            documents,
             loaded,
             sections,
             watched,
-            left,
         })
     }
 
@@ -317,11 +289,9 @@ impl App {
     pub(crate) async fn initialise(&mut self, init: Initialise) -> Result<(Start, Seed, Contributions), ErrorKind> {
         let Initialise {
             drafts,
-            documents,
             loaded,
             sections,
             watched,
-            left,
         } = init;
         let (loaded, sections) = drafts.judge(loaded, sections).await?;
         let warnings = loaded.warnings;
@@ -386,7 +356,7 @@ impl App {
             sections,
             extensions: std::mem::take(&mut self.extensions),
             watched,
-            stored: Stored::new(self.storage.take(), documents, self.revision).fell_back(left),
+            stored: std::mem::replace(&mut self.stored, Stored::new(None)),
         };
         Ok((start, seed, contributions))
     }
@@ -404,11 +374,9 @@ impl fmt::Debug for Attached {
 /// What [`App::load`] read, for [`App::initialise`].
 pub(crate) struct Initialise {
     drafts: Drafts,
-    documents: Vec<Document>,
     loaded: Loaded,
     sections: Sections,
     watched: Watched,
-    left: Option<&'static str>,
 }
 
 impl Initialise {
@@ -429,7 +397,7 @@ mod tests {
     use std::fs;
     use std::sync::Mutex;
 
-    use dbmcp_config::Configuration;
+    use dbmcp_config::{Configuration, Document};
     use dbmcp_types::Config;
     use schemars::JsonSchema;
     use serde::Deserialize;
@@ -603,7 +571,7 @@ mod tests {
     }
 
     async fn load_and_initialise(app: &mut App, options: LoadOptions) -> Result<(Start, Seed), ErrorKind> {
-        let init = app.load(options, None).await?;
+        let init = app.load(options).await?;
         let (start, seed, _) = app.initialise(init).await?;
         Ok((start, seed))
     }
