@@ -218,9 +218,9 @@ impl Reloader {
         self.start.stored.degraded() || !self.broken.is_empty() || self.fleet.degraded()
     }
 
-    /// Tells the storage how the start ended.
-    pub(crate) fn started(&mut self) {
-        self.start.stored.started(self.fleet.broken());
+    /// Settles the storage's start once the transport listens.
+    pub(crate) fn listened(&mut self) {
+        self.start.stored.listened(self.fleet.broken());
     }
 
     #[cfg(test)]
@@ -648,7 +648,7 @@ pub(crate) mod tests {
                 sections: Sections::default(),
                 extensions: Vec::new(),
                 watched: Watched::new(&[]),
-                stored: Stored::new(None, Vec::new(), None),
+                stored: Stored::new(None),
             }
         }
     }
@@ -2082,7 +2082,7 @@ pub(crate) mod tests {
     async fn only_a_failed_load_degrades_and_only_a_good_one_ends_it() {
         let sender = watch::Sender::new(Some(Vec::new()));
         let revision = Some(digest(Some(&[])));
-        let mut stored = Stored::new(Some(Box::new(Flaky(sender.subscribe()))), Vec::new(), revision);
+        let mut stored = stored(Flaky(sender.subscribe()), revision);
 
         sender.send_replace(None);
         stored.changed().await;

@@ -57,6 +57,19 @@ pub(crate) enum ErrorKind {
     },
 }
 
+impl ErrorKind {
+    /// Why a start left the stored documents, as logged and settled: value-free.
+    pub(crate) fn left(&self) -> &'static str {
+        match self {
+            Self::Storage(_) => "storage",
+            Self::Refused { class: "extension", .. } => "extension",
+            Self::Panicked => "panicked",
+            Self::Config(_) | Self::Refused { .. } | Self::Source(_) | Self::Unserved { .. } => "load",
+            Self::Transport(_) | Self::Bind(_) | Self::Io(_) | Self::Task | Self::Catalog(_) => "start",
+        }
+    }
+}
+
 fn bullets(reasons: &[Unserved]) -> String {
     let bullets: Vec<String> = reasons.iter().map(|reason| format!("\n  - {reason}")).collect();
     bullets.concat()
