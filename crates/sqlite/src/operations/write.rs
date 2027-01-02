@@ -2,7 +2,7 @@
 
 use dbmcp_policy::{Access, Enforced};
 use dbmcp_source::truncate::finish;
-use dbmcp_source::types::{ReadResponse, WriteRequest, WriteResponse};
+use dbmcp_source::types::{WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 
@@ -30,13 +30,6 @@ impl SqliteSource {
         } = self
             .execute(&query, Access::Write, self.config.query_timeout, &mut window)
             .await?;
-        let ReadResponse { rows, truncation, .. } = finish(rows, &window, None);
-
-        Ok(WriteResponse {
-            rows,
-            rows_affected,
-            last_insert_id,
-            truncation,
-        })
+        Ok(finish(rows, &window, None).written(rows_affected, last_insert_id))
     }
 }
