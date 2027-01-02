@@ -3,7 +3,7 @@
 use serde_json::Value;
 use sqlx::ColumnIndex;
 
-use crate::row::{DecodeCell, entries};
+use crate::row::{DecodeCell, entries, values};
 
 /// Converts a database row into JSON.
 pub trait RowExt {
@@ -14,10 +14,8 @@ pub trait RowExt {
     /// produce [`Value::Null`].
     fn to_object(&self) -> Value;
 
-    /// Converts this row's columns to ordered `(name, value)` entries.
-    ///
-    /// Keeps column order and duplicate names; values match [`Self::to_object`].
-    fn to_entries(&self) -> Vec<(String, Value)>;
+    /// Converts this row's column values, in column order; values match [`Self::to_object`].
+    fn to_values(&self) -> Vec<Value>;
 }
 
 impl<R> RowExt for R
@@ -29,8 +27,8 @@ where
         Value::Object(entries(self).collect())
     }
 
-    fn to_entries(&self) -> Vec<(String, Value)> {
-        entries(self).collect()
+    fn to_values(&self) -> Vec<Value> {
+        values(self).collect()
     }
 }
 

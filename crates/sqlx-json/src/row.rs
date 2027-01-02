@@ -22,14 +22,30 @@ where
     R: DecodeCell,
     usize: ColumnIndex<R>,
 {
-    row.columns().iter().map(move |column| {
-        let idx = column.ordinal();
-        let value = if row.try_get_raw(idx).is_ok_and(|v| v.is_null()) {
-            Value::Null
-        } else {
-            row.decode_cell(idx, column.type_info().name())
-                .map_or(Value::Null, encode)
-        };
-        (column.name().to_string(), value)
-    })
+    row.columns()
+        .iter()
+        .map(move |column| (column.name().to_string(), value(row, column)))
+}
+
+/// Walks a row's column values in order, as [`entries`] without the names.
+pub(crate) fn values<R>(row: &R) -> impl Iterator<Item = Value> + '_
+where
+    R: DecodeCell,
+    usize: ColumnIndex<R>,
+{
+    row.columns().iter().map(move |column| value(row, column))
+}
+
+fn value<R>(row: &R, column: &<R::Database as sqlx::Database>::Column) -> Value
+where
+    R: DecodeCell,
+    usize: ColumnIndex<R>,
+{
+    let idx = column.ordinal();
+    if row.try_get_raw(idx).is_ok_and(|v| v.is_null()) {
+        Value::Null
+    } else {
+        row.decode_cell(idx, column.type_info().name())
+            .map_or(Value::Null, encode)
+    }
 }
