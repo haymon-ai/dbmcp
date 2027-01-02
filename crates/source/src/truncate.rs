@@ -63,36 +63,9 @@ impl Truncation {
     }
 }
 
-/// Capped rows with their cursor and cap fields.
-#[derive(Debug)]
-pub struct Finished {
-    /// The rows left after the caps.
-    pub rows: Vec<Value>,
-    /// Where the next page starts.
-    pub next_cursor: Option<Cursor>,
-    /// The cap fields beside `rows`.
-    pub truncation: Truncation,
-}
-
-impl From<Finished> for ReadResponse {
-    fn from(
-        Finished {
-            rows,
-            next_cursor,
-            truncation,
-        }: Finished,
-    ) -> Self {
-        Self {
-            rows,
-            next_cursor,
-            truncation,
-        }
-    }
-}
-
 /// Drops the cursor: `explain` is never paged.
-impl From<Finished> for ExplainResponse {
-    fn from(Finished { rows, truncation, .. }: Finished) -> Self {
+impl From<ReadResponse> for ExplainResponse {
+    fn from(ReadResponse { rows, truncation, .. }: ReadResponse) -> Self {
         Self { rows, truncation }
     }
 }
@@ -102,7 +75,7 @@ impl From<Finished> for ExplainResponse {
 /// `page` is `(start, page_size)` for a paged `SELECT`: a page the budget
 /// cuts short counts as cut, and leftover rows resume at a cursor. Without it, every dropped row counts as omitted.
 #[must_use]
-pub fn finish(rows: Vec<Value>, window: &Window, page: Option<(u64, u16)>) -> Finished {
+pub fn finish(rows: Vec<Value>, window: &Window, page: Option<(u64, u16)>) -> ReadResponse {
     let fitted = fit(rows, window.caps());
     let (next_cursor, truncation) = match page {
         Some((start, page_size)) => {
@@ -121,7 +94,7 @@ pub fn finish(rows: Vec<Value>, window: &Window, page: Option<(u64, u16)>) -> Fi
             Truncation::new(fitted.cut, fitted.dropped.saturating_add(window.rest)),
         ),
     };
-    Finished {
+    ReadResponse {
         rows: fitted.items,
         next_cursor,
         truncation,
@@ -133,8 +106,9 @@ mod tests {
     use dbmcp_truncate::{Caps, Window};
     use serde_json::{Value, json};
 
-    use super::{Finished, HINT, RESERVED_CHARS, Truncation, caps, finish};
+    use super::{HINT, RESERVED_CHARS, Truncation, caps, finish};
     use crate::listing::Cursor;
+    use crate::types::ReadResponse;
 
     const fn budget(budget: usize) -> Caps {
         Caps {
@@ -187,7 +161,7 @@ mod tests {
     fn finish_ends_an_exactly_full_page_without_cursor() {
         let mut window = Window::new(0, Some(2), Caps::default());
         let rows = kept(&mut window, 2);
-        let Finished {
+        let ReadResponse {
             rows,
             next_cursor,
             truncation,

@@ -1,8 +1,8 @@
 //! Logic of the `write` tool.
 
 use dbmcp_policy::{Access, Enforced};
-use dbmcp_source::truncate::{Finished, finish};
-use dbmcp_source::types::{WriteRequest, WriteResponse};
+use dbmcp_source::truncate::finish;
+use dbmcp_source::types::{ReadResponse, WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
 
@@ -30,7 +30,7 @@ impl SqliteSource {
         } = self
             .execute(&query, Access::Write, self.config.query_timeout, &mut window)
             .await?;
-        let Finished { rows, truncation, .. } = finish(rows, &window, None);
+        let ReadResponse { rows, truncation, .. } = finish(rows, &window, None);
 
         Ok(WriteResponse {
             rows,
