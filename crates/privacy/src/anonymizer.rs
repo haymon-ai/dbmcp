@@ -47,7 +47,6 @@ pub fn anonymize(text: &str, results: Vec<RecognizerResult>, operator: &Operator
 
         operations.push(OperatorResult {
             entity_type,
-            operator: operator.kind(),
             original_start: start,
             original_end: end,
             new_start,

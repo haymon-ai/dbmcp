@@ -61,8 +61,6 @@ pub struct AnalysisExplanation {
 pub struct OperatorResult {
     /// Entity type from the source [`RecognizerResult`].
     pub entity_type: Entity,
-    /// Operator variant that was applied.
-    pub operator: crate::operators::OperatorKind,
     /// Inclusive start byte offset in the *original* text.
     pub original_start: usize,
     /// Exclusive end byte offset in the *original* text.

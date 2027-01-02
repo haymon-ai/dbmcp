@@ -243,7 +243,7 @@ enum Action {
 fn rewrite_whole(value: &mut Value, operator: &Operator, entity: Entity) -> bool {
     let text = match &mut *value {
         Value::Null => return false,
-        Value::String(text) if matches!(operator, Operator::Hash { .. } | Operator::Mask { .. }) => {
+        Value::String(text) if matches!(operator, Operator::Hash { .. } | Operator::Mask) => {
             canonical::json_text(text).unwrap_or_else(|| std::mem::take(text))
         }
         Value::String(text) => std::mem::take(text),

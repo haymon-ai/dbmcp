@@ -45,7 +45,7 @@ pub use crate::anonymizer::anonymize;
 pub use crate::context::ContextSettings;
 pub use crate::error::{NerError, RedactionError, RedactorInitError, ShapeError};
 pub use crate::ner::NerEngine;
-pub use crate::operators::{ChunkCount, Operator};
+pub use crate::operators::Operator;
 pub use crate::process::Process;
 pub use crate::recognizers::Recognizer;
 pub use crate::redact::{RedactionStats, Redactor};

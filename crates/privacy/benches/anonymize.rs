@@ -1,9 +1,9 @@
-//! Anonymizer benches: operator comparison + variant tuning.
+//! Anonymizer benches: operator comparison.
 
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use dbmcp_privacy::{Analyzer, ChunkCount, Operator, RecognizerResult, anonymize};
+use dbmcp_privacy::{Analyzer, Operator, RecognizerResult, anonymize};
 
 mod common;
 
@@ -33,39 +33,11 @@ fn bench_anonymize(c: &mut Criterion) {
 
     let operators: [(&str, Operator); 4] = [
         ("replace", Operator::Replace),
-        ("mask", Operator::default_mask()),
+        ("mask", Operator::Mask),
         ("redact", Operator::Redact),
         ("hash", Operator::hash(b"0123456789abcdef0123456789abcdef")),
     ];
-    let mask_variants: [(&str, Operator); 3] = [
-        (
-            "all_from_end",
-            Operator::Mask {
-                masking_char: '*',
-                chars_to_mask: ChunkCount::All,
-                from_end: true,
-            },
-        ),
-        (
-            "n4_from_end",
-            Operator::Mask {
-                masking_char: '*',
-                chars_to_mask: ChunkCount::N(4),
-                from_end: true,
-            },
-        ),
-        (
-            "n4_from_start",
-            Operator::Mask {
-                masking_char: '*',
-                chars_to_mask: ChunkCount::N(4),
-                from_end: false,
-            },
-        ),
-    ];
-
     run_group(c, "anonymize/operators", &payload, &results, &operators);
-    run_group(c, "anonymize/mask_chunk_count", &payload, &results, &mask_variants);
 }
 
 criterion_group!(benches, bench_anonymize);

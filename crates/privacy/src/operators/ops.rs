@@ -7,19 +7,10 @@ use sha2::Sha256;
 
 use crate::Entity;
 
-use super::{hash, mask};
+use super::hash;
 
 /// Label the column rules' hash subkey is derived over.
 const RULE_KEY_LABEL: &[u8] = b"dbmcp privacy.rules hash key v1";
-
-/// Mask coverage parameter for [`Operator::Mask`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChunkCount {
-    /// Mask the entire span, length-preserving.
-    All,
-    /// Mask exactly `n` UTF-8 code points.
-    N(usize),
-}
 
 /// Algorithm used to rewrite a single PII span.
 ///
@@ -28,15 +19,8 @@ pub enum ChunkCount {
 pub enum Operator {
     /// Replace the span with its entity placeholder `<{TYPE}>`.
     Replace,
-    /// Mask code points with `masking_char`.
-    Mask {
-        /// Character emitted in place of each masked code point.
-        masking_char: char,
-        /// How many code points to mask.
-        chars_to_mask: ChunkCount,
-        /// `true` keeps the span's prefix unmasked, `false` keeps the suffix.
-        from_end: bool,
-    },
+    /// Replace each code point of the span with `*`.
+    Mask,
     /// Replace the span with the empty string.
     Redact,
     /// Replace the span with a keyed token `<{TYPE}_{16 hex}>`.
@@ -46,30 +30,7 @@ pub enum Operator {
     },
 }
 
-/// Tag-only kind enum for audit-trail use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OperatorKind {
-    /// [`Operator::Replace`].
-    Replace,
-    /// [`Operator::Mask`].
-    Mask,
-    /// [`Operator::Redact`].
-    Redact,
-    /// [`Operator::Hash`].
-    Hash,
-}
-
 impl Operator {
-    /// Default `Mask`: `'*'`, full span, length-preserving.
-    #[must_use]
-    pub fn default_mask() -> Self {
-        Self::Mask {
-            masking_char: '*',
-            chars_to_mask: ChunkCount::All,
-            from_end: true,
-        }
-    }
-
     /// Construct a keyed hash operator from the raw HMAC key bytes.
     ///
     /// Only the keyed HMAC state is kept, never `key` itself.
@@ -96,25 +57,10 @@ impl Operator {
         Self::hash(&mac.finalize().into_bytes())
     }
 
-    /// Tag describing this operator's variant.
-    #[must_use]
-    pub const fn kind(&self) -> OperatorKind {
-        match self {
-            Self::Replace => OperatorKind::Replace,
-            Self::Mask { .. } => OperatorKind::Mask,
-            Self::Redact => OperatorKind::Redact,
-            Self::Hash { .. } => OperatorKind::Hash,
-        }
-    }
-
     pub(crate) fn apply<'a>(&'a self, entity: Entity, candidate: &str) -> Cow<'a, str> {
         match self {
             Self::Replace => Cow::Borrowed(entity.placeholder()),
-            Self::Mask {
-                masking_char,
-                chars_to_mask,
-                from_end,
-            } => Cow::Owned(mask::apply(candidate, *masking_char, *chars_to_mask, *from_end)),
+            Self::Mask => Cow::Owned(candidate.chars().map(|_| '*').collect()),
             Self::Redact => Cow::Borrowed(""),
             Self::Hash { mac } => Cow::Owned(hash::apply(mac, entity, candidate)),
         }
@@ -135,6 +81,19 @@ mod tests {
         assert_eq!(global, "<EMAIL_ADDRESS_4e1f0dd69c51e84c>");
         assert_ne!(rule, global);
         assert_eq!(rule, Operator::rule_hash(key).apply(Entity::EmailAddress, span));
+    }
+
+    #[test]
+    fn mask_writes_one_star_per_code_point() {
+        let cases = [
+            ("", ""),
+            ("4111-1111-1111-1111", "*******************"),
+            ("公司机密", "****"),
+            ("café 🎉", "******"),
+        ];
+        for (span, masked) in cases {
+            assert_eq!(Operator::Mask.apply(Entity::CreditCard, span), masked, "{span:?}");
+        }
     }
 
     #[test]
