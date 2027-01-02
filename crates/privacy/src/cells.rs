@@ -64,7 +64,7 @@ pub enum Position {
 
 /// One statement's result: column names once, then value rows.
 ///
-/// Fill it with [`Cells::push`] in read order, then redact it with
+/// Build it with [`Cells::new`], then redact it with
 /// [`Redactor::redact_cells`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Cells {
@@ -77,19 +77,6 @@ impl Cells {
     #[must_use]
     pub fn new(columns: Vec<String>, rows: Vec<Vec<Value>>) -> Self {
         Self { columns, rows }
-    }
-
-    /// Appends one row of ordered `(name, value)` entries.
-    ///
-    /// The first row sets the column names; later rows add only values.
-    pub fn push(&mut self, entries: Vec<(String, Value)>) {
-        if self.rows.is_empty() {
-            let (columns, values): (Vec<String>, Vec<Value>) = entries.into_iter().unzip();
-            self.columns = columns;
-            self.rows.push(values);
-        } else {
-            self.rows.push(entries.into_iter().map(|(_, value)| value).collect());
-        }
     }
 }
 
@@ -276,17 +263,8 @@ mod tests {
     }
 
     fn cells(rows: Vec<Vec<Value>>) -> Cells {
-        let mut cells = Cells::default();
-        for values in rows {
-            cells.push(
-                values
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, value)| (format!("c{i}"), value))
-                    .collect(),
-            );
-        }
-        cells
+        let width = rows.first().map_or(0, Vec::len);
+        Cells::new((0..width).map(|i| format!("c{i}")).collect(), rows)
     }
 
     fn redact(redactor: &Redactor, positions: Vec<Position>, values: Vec<Value>) -> Vec<Value> {
@@ -323,15 +301,6 @@ mod tests {
             vec![json!("123-45-6789"), json!(EMAIL)],
         );
         assert_eq!(values, [json!("***********"), json!(EMAIL)]);
-    }
-
-    #[test]
-    fn push_keeps_the_first_row_names_and_later_values() {
-        let mut cells = Cells::default();
-        cells.push(vec![("a".into(), json!(1)), ("b".into(), json!(2))]);
-        cells.push(vec![("x".into(), json!(3)), ("y".into(), json!(4))]);
-        assert_eq!(cells.columns, ["a", "b"]);
-        assert_eq!(cells.rows, [vec![json!(1), json!(2)], vec![json!(3), json!(4)]]);
     }
 
     #[test]
@@ -475,8 +444,7 @@ mod tests {
     #[test]
     fn global_matches_row_redaction_with_the_column_name_as_context() {
         let redactor = Redactor::with_defaults();
-        let mut cells = Cells::default();
-        cells.push(vec![("contact".to_string(), json!(EMAIL))]);
+        let mut cells = Cells::new(vec!["contact".to_owned()], vec![vec![json!(EMAIL)]]);
         redactor
             .apply_cells(&mut cells, Some(&plan(vec![Position::Global])))
             .expect("runs");
@@ -633,12 +601,10 @@ mod tests {
 
     #[tokio::test]
     async fn redact_cells_returns_objects_and_the_last_duplicate_wins() {
-        let mut cells = Cells::default();
-        cells.push(vec![
-            ("x".to_string(), json!("123-45-6789")),
-            ("note".to_string(), json!("plain")),
-            ("x".to_string(), json!("987-65-4321")),
-        ]);
+        let cells = Cells::new(
+            ["x", "note", "x"].map(String::from).to_vec(),
+            vec![vec![json!("123-45-6789"), json!("plain"), json!("987-65-4321")]],
+        );
         let out = Redactor::with_defaults()
             .redact_cells(cells, Some(&plan(vec![MASKED, Position::Global, MASKED])))
             .await
