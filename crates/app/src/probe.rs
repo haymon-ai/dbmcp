@@ -1,4 +1,4 @@
-//! Health probes for the HTTP transport, and [`probe_source`].
+//! Health probes for the HTTP transport, and [`probe`].
 //!
 //! `/healthz` and `/readyz` are unauthenticated, so readiness bounds how
 //! often and how long it reaches the database, and its bodies never carry a
@@ -94,7 +94,7 @@ impl Readiness {
     }
 }
 
-/// Why [`probe_source`] failed; value-free, so it may be shown to the caller.
+/// Why [`probe`] failed; value-free, so it may be shown to the caller.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProbeError {
@@ -143,7 +143,7 @@ impl ProbeError {
 /// # Panics
 ///
 /// Panics outside a Tokio runtime, or if the key-loading task panics.
-pub async fn probe_source(source: &Source) -> Result<(), ProbeError> {
+pub async fn probe(source: &Source) -> Result<(), ProbeError> {
     let limit = ping_limit(source);
     let mut draft = source.clone();
     if let Some(ssh) = &mut draft.ssh {
@@ -346,13 +346,13 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_database_that_answers_passes() {
-        assert_eq!(probe_source(&sqlite(":memory:")).await, Ok(()));
+        assert_eq!(probe(&sqlite(":memory:")).await, Ok(()));
     }
 
     #[tokio::test]
     async fn a_database_that_does_not_open_is_unreachable() {
         let source = sqlite("/nonexistent-dbmcp-dir/sales.db");
-        assert_eq!(probe_source(&source).await, Err(ProbeError::Unreachable));
+        assert_eq!(probe(&source).await, Err(ProbeError::Unreachable));
     }
 
     fn postgres(port: u16) -> Source {
@@ -401,10 +401,7 @@ pub(crate) mod tests {
         let (listener, port) = silent().await;
         let source = postgres(port);
 
-        let (probed, accepted) = tokio::join!(
-            timeout(Duration::from_secs(5), probe_source(&source)),
-            listener.accept()
-        );
+        let (probed, accepted) = tokio::join!(timeout(Duration::from_secs(5), probe(&source)), listener.accept());
 
         assert_eq!(probed.expect("the probe is bounded"), Err(ProbeError::Unreachable));
         closed(accepted.expect("a connection").0).await;
@@ -436,7 +433,7 @@ pub(crate) mod tests {
                 .expect("accept the login");
             stream
         };
-        let (probed, stream) = tokio::join!(probe_source(&source), login);
+        let (probed, stream) = tokio::join!(probe(&source), login);
 
         assert_eq!(probed, Err(ProbeError::Unreachable));
         closed(stream).await;
@@ -449,7 +446,7 @@ pub(crate) mod tests {
 
         let mut stream = tokio::select! {
             accepted = listener.accept() => accepted.expect("a connection").0,
-            probed = probe_source(&source) => panic!("answered: {probed:?}"),
+            probed = probe(&source) => panic!("answered: {probed:?}"),
         };
 
         // The connect goes on: its first message arrives, and the end only at its own timeout.
@@ -464,7 +461,7 @@ pub(crate) mod tests {
     async fn a_tunnel_without_credentials_fails_as_ssh() {
         let mut source = postgres(5432);
         source.ssh = Some(bastion(None, None));
-        assert_eq!(probe_source(&source).await, Err(ProbeError::Ssh));
+        assert_eq!(probe(&source).await, Err(ProbeError::Ssh));
     }
 
     #[tokio::test]
@@ -473,6 +470,6 @@ pub(crate) mod tests {
         let mut source = postgres(5432);
         source.ssh = Some(bastion(Some("secret"), Some(port)));
         // Past the tunnel's bind: only the bastion does not answer.
-        assert_eq!(probe_source(&source).await, Err(ProbeError::Unreachable));
+        assert_eq!(probe(&source).await, Err(ProbeError::Unreachable));
     }
 }
