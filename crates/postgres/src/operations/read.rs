@@ -51,6 +51,6 @@ impl PostgresSource {
             .execute(&sql, Access::Read, timeout, database.as_deref(), &mut window)
             .await?
             .rows;
-        Ok(finish(rows, &window, page).into())
+        Ok(finish(rows, &window, page))
     }
 }

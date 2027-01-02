@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbmcp_sql::Connection;
+use dbmcp_sql::connection::pool_options;
 use dbmcp_sql::support::{Check, Line, Report, Variant};
 use dbmcp_types::database;
 use moka::future::Cache;
@@ -36,7 +37,6 @@ const RESET_TIMEOUT: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub(crate) struct PostgresConnection {
     config: database::Config,
-    pub(crate) grace: Duration,
     pools: Cache<String, PgPool>,
     check: Arc<Check>,
 }
@@ -62,7 +62,6 @@ impl PostgresConnection {
 
         Self {
             config: config.clone(),
-            grace: dbmcp_sql::GRACE,
             pools,
             check,
         }
@@ -107,10 +106,6 @@ impl Connection for PostgresConnection {
 
     fn query_timeout(&self) -> u64 {
         self.config.query_timeout
-    }
-
-    fn grace(&self) -> Duration {
-        self.grace
     }
 
     fn readonly(&self) -> bool {
@@ -199,15 +194,7 @@ fn create_lazy_pool(config: &database::Config, database: &str, check: Arc<Check>
         conn_ops = conn_ops.options([("default_transaction_read_only", "on")]);
     }
 
-    let mut pool_ops = sqlx::pool::PoolOptions::new()
-        .max_connections(config.max_pool_size)
-        .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
-        .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
-        .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
-
-    if let Some(timeout) = config.connection_timeout {
-        pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
-    }
+    let mut pool_ops = pool_options(config, config.max_pool_size);
     let backend = config.backend;
     let readonly = config.readonly;
     pool_ops = pool_ops.after_connect(move |conn: &mut sqlx::PgConnection, _meta| {

@@ -43,6 +43,6 @@ impl SqliteSource {
         let Fetch { sql, skip, take, page } = paginate(&query, Dialect::Sqlite, kind, self.config.page_size, start);
         let mut window = self.window(skip, take);
         let rows = self.execute(&sql, Access::Read, timeout, &mut window).await?.rows;
-        Ok(finish(rows, &window, page).into())
+        Ok(finish(rows, &window, page))
     }
 }

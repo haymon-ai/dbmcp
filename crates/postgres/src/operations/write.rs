@@ -1,7 +1,7 @@
 //! Logic of the `write` tool.
 
 use dbmcp_policy::{Access, Enforced};
-use dbmcp_source::truncate::{Finished, finish};
+use dbmcp_source::truncate::finish;
 use dbmcp_source::types::{WriteRequest, WriteResponse};
 use dbmcp_sql::Dialect;
 use dbmcp_sql::validation::validate_write;
@@ -42,14 +42,7 @@ impl PostgresSource {
         if let Some(name) = dropped_database(&query) {
             self.connection.invalidate(&name).await;
         }
-        let Finished { rows, truncation, .. } = finish(rows, &window, None);
-
-        Ok(WriteResponse {
-            rows,
-            rows_affected,
-            last_insert_id,
-            truncation,
-        })
+        Ok(finish(rows, &window, None).written(rows_affected, last_insert_id))
     }
 }
 

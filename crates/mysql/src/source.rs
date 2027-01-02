@@ -1,7 +1,6 @@
 //! MySQL/MariaDB source: composes a [`MysqlConnection`] with privacy and mode.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::truncate::caps;
@@ -53,13 +52,6 @@ impl MysqlSource {
         }
     }
 
-    /// Sets the [`grace`](dbmcp_sql::Connection::grace) of the client timeout backstop.
-    #[must_use]
-    pub fn with_grace(mut self, grace: Duration) -> Self {
-        self.connection.grace = grace;
-        self
-    }
-
     /// An empty window under the configured caps.
     pub(crate) fn window(&self, skip: u64, take: Option<usize>) -> Window {
         Window::new(
@@ -84,7 +76,7 @@ impl MysqlSource {
         if let Some(ruled) = self.privacy.ruled() {
             return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
-        let (rows_affected, last_insert_id) = match access {
+        let counts = match access {
             Access::Read => {
                 self.connection
                     .read_json(sql, database, timeout_secs, |row| window.push(row))
@@ -97,12 +89,7 @@ impl MysqlSource {
                     .await?
             }
         };
-        let rows = self.privacy.redact_rows(std::mem::take(&mut window.items)).await?;
-        Ok(Enforced {
-            rows,
-            rows_affected,
-            last_insert_id,
-        })
+        Ok(self.privacy.unruled(std::mem::take(&mut window.items), counts).await?)
     }
 }
 

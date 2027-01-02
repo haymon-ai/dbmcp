@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use dbmcp_sql::connection::pool_options;
 use dbmcp_sql::support::{Check, Report, Variant};
 use dbmcp_sql::validation::returning_writes;
 use dbmcp_sql::{Connection, Dialect};
@@ -24,7 +25,6 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 #[derive(Clone)]
 pub(crate) struct MysqlConnection {
     config: database::Config,
-    pub(crate) grace: Duration,
     pools: Cache<String, MySqlPool>,
     check: Arc<Check>,
 }
@@ -50,7 +50,6 @@ impl MysqlConnection {
 
         Self {
             config: config.clone(),
-            grace: dbmcp_sql::GRACE,
             pools,
             check,
         }
@@ -124,15 +123,7 @@ impl MysqlConnection {
             }
         }
 
-        let mut pool_ops = sqlx::pool::PoolOptions::new()
-            .max_connections(config.max_pool_size)
-            .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
-            .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
-            .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
-
-        if let Some(timeout) = config.connection_timeout {
-            pool_ops = pool_ops.acquire_timeout(Duration::from_secs(timeout));
-        }
+        let mut pool_ops = pool_options(config, config.max_pool_size);
         let readonly = config.readonly;
         let backend = config.backend;
         let check = Arc::clone(&self.check);
@@ -214,10 +205,6 @@ impl Connection for MysqlConnection {
 
     fn query_timeout(&self) -> u64 {
         self.config.query_timeout
-    }
-
-    fn grace(&self) -> Duration {
-        self.grace
     }
 
     fn readonly(&self) -> bool {

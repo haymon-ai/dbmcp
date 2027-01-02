@@ -23,7 +23,7 @@ use dbmcp_app::{
     Announcer, App, Applied, Before, BoxFuture, Call, CallGuard, CallId, CallObserver, CallRecord, Catalog, Changes,
     Check, Config, Configuration, Decision, Document, Entries, ExposeSecret as _, Extension, ExtensionInit, Hub,
     Listed, LoadOptions, Reconfigure, Refusal, ReloadOutcome, SecretString, Snapshot, Source, Statement, Storage,
-    TemplateError, Transport, Verdict, is_reference, parse_yaml, probe_source, substitute, variables,
+    TemplateError, Transport, Verdict, is_reference, parse_yaml, probe, substitute, variables,
 };
 use dbmcp_testing::net::free_port;
 use schemars::JsonSchema;
@@ -394,7 +394,7 @@ impl Extension for Console {
         let probe = move |file: String| async move {
             let mut draft = running.live.borrow().sources[0].clone();
             draft.database.name = Some(file);
-            match probe_source(&draft).await {
+            match probe(&draft).await {
                 Ok(()) => "ok",
                 Err(error) => error.kind(),
             }

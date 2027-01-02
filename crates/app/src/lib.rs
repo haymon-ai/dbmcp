@@ -51,6 +51,6 @@ pub use dbmcp_types::{Config, Source, SourceId, SourceIdError, Transport, databa
 pub use extension::{Extension, ExtensionInit, Reconfigure};
 pub use hub::Hub;
 pub use outcome::ReloadOutcome;
-pub use probe::{ProbeError, probe_source};
+pub use probe::{ProbeError, probe};
 pub use secrecy::{ExposeSecret, SecretString};
 pub use storage::{BoxFuture, Storage};
