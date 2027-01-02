@@ -207,26 +207,22 @@ impl Recognizer {
         }
         let candidate = &text[start..end];
         let validation = self.validator.validate(candidate);
-        let original_score = regex.score();
-        let final_score = match validation {
+        let score = match validation {
             ValidationOutcome::Valid => MAX_SCORE,
             ValidationOutcome::Invalid => return None,
-            ValidationOutcome::Unknown => original_score,
+            ValidationOutcome::Unknown => regex.score(),
         };
-        if final_score == MIN_SCORE {
+        if score == MIN_SCORE {
             return None;
         }
         Some(RecognizerResult {
             entity_type: self.entity_type,
             start,
             end,
-            score: final_score,
+            score,
             explanation: AnalysisExplanation {
                 recognizer_name: self.name.clone(),
-                pattern_name: Some(regex.name_cow()),
-                original_score,
                 validation,
-                final_score,
                 supportive_keyword: None,
                 requires_context: regex.requires_context(),
             },

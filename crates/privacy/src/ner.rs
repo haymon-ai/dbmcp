@@ -107,10 +107,7 @@ fn span_to_result(span: dbmcp_ner::Span<Entity>) -> Option<RecognizerResult> {
         score,
         explanation: AnalysisExplanation {
             recognizer_name: Cow::Borrowed(RECOGNIZER_NAME),
-            pattern_name: None,
-            original_score: score,
             validation: ValidationOutcome::Unknown,
-            final_score: score,
             supportive_keyword: None,
             requires_context: false,
         },
@@ -327,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn span_to_result_stamps_recognizer_name_and_no_pattern() {
+    fn span_to_result_stamps_recognizer_name() {
         let result = span_to_result(dbmcp_ner::Span {
             label: Entity::Person,
             start: 0,
@@ -337,6 +334,5 @@ mod tests {
         .expect("0.9 is a valid score");
         assert_eq!(result.entity_type, Entity::Person);
         assert_eq!(result.explanation.recognizer_name, RECOGNIZER_NAME);
-        assert!(result.explanation.pattern_name.is_none());
     }
 }

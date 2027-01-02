@@ -1239,10 +1239,7 @@ mod tests {
             score: s,
             explanation: AnalysisExplanation {
                 recognizer_name: Cow::Borrowed("test"),
-                pattern_name: None,
-                original_score: s,
                 validation: ValidationOutcome::Unknown,
-                final_score: s,
                 supportive_keyword: None,
                 requires_context: false,
             },

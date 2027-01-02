@@ -22,7 +22,7 @@ pub(crate) enum RecognizerError {
     EmptyPatternList,
 }
 
-/// Errors that surface from [`crate::analyzer::Builder::build`].
+/// Errors that surface from [`crate::Analyzer::for_categories`].
 #[derive(Debug, Error)]
 pub enum AnalyzerBuildError {
     /// A requested category has no recognizer.

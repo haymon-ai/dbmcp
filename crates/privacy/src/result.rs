@@ -36,14 +36,8 @@ pub enum Detector {
 pub struct AnalysisExplanation {
     /// Recognizer that emitted the result.
     pub recognizer_name: Cow<'static, str>,
-    /// Regex name that matched; `None` for NER spans.
-    pub pattern_name: Option<Cow<'static, str>>,
-    /// Regex's base score, before validator adjustment.
-    pub original_score: Score,
     /// Validator outcome applied to the candidate.
     pub validation: ValidationOutcome,
-    /// Equals [`RecognizerResult::score`].
-    pub final_score: Score,
     /// Context keyword found near the match; it boosted the score unless the
     /// score was already [`crate::MAX_SCORE`].
     ///

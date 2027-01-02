@@ -22,10 +22,7 @@ fn make_result_scored(et: Entity, start: usize, end: usize, score: Score) -> Rec
         score,
         explanation: AnalysisExplanation {
             recognizer_name: Cow::Borrowed(et.as_str()),
-            pattern_name: None,
-            original_score: score,
             validation: ValidationOutcome::Unknown,
-            final_score: score,
             supportive_keyword: None,
             requires_context: false,
         },

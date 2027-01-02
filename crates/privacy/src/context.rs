@@ -111,7 +111,6 @@ fn boost(result: &mut RecognizerResult, hit: &'static str, cue: Option<Score>, s
         boosted = cue_score(boosted, factor);
     }
     result.score = boosted;
-    result.explanation.final_score = boosted;
     result.explanation.supportive_keyword = Some(Cow::Borrowed(hit));
 }
 
@@ -211,10 +210,7 @@ mod tests {
             score: s,
             explanation: AnalysisExplanation {
                 recognizer_name: Cow::Borrowed(name),
-                pattern_name: Some(Cow::Borrowed("p")),
-                original_score: s,
                 validation: ValidationOutcome::Unknown,
-                final_score: s,
                 supportive_keyword: None,
                 requires_context: false,
             },
@@ -247,7 +243,6 @@ mod tests {
         assert_eq!(generic.score, Score::from_static(0.4));
         let cued = boosted(&rec, "hmpo passport 415", 0.05, &[]);
         assert_eq!(cued.score, Score::new(0.4 + 0.02).expect("valid"));
-        assert_eq!(cued.explanation.final_score, cued.score);
         assert_eq!(cued.explanation.supportive_keyword.as_deref(), Some("hmpo"));
     }
 
@@ -333,7 +328,6 @@ mod tests {
         let text = "my phone 415";
         let out = apply_context_boost(text, vec![result(1.0, "R", 9, 12)], &rec, &[], &default_settings());
         assert_eq!(out[0].score, MAX_SCORE);
-        assert_eq!(out[0].explanation.final_score, MAX_SCORE);
         assert_eq!(out[0].explanation.supportive_keyword.as_deref(), Some("phone"));
     }
 
