@@ -163,6 +163,7 @@ impl Redactor {
 
         let row_count = rows.len();
         let columns = &*columns;
+        let detects = self.detects();
         let (mut roots, mut stats) = catch_unwind(AssertUnwindSafe(move || {
             let mut stats = RedactionStats::default();
             let mut roots = Vec::new();
@@ -180,7 +181,10 @@ impl Redactor {
                             *entity
                         }
                         Action::Global => {
-                            roots.push(Frame::KeyedChild(value, name.as_str().into()));
+                            // Without an analyzer `walk` drops the frames unread.
+                            if detects {
+                                roots.push(Frame::KeyedChild(value, name.as_str().into()));
+                            }
                             continue;
                         }
                     };
