@@ -28,7 +28,7 @@ mod codes;
 pub mod context;
 pub mod error;
 pub mod ner;
-pub mod operators;
+mod operators;
 pub mod overlap;
 mod pattern;
 mod process;
