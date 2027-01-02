@@ -24,7 +24,6 @@ pub(crate) const POOL_CACHE_CAPACITY: u64 = 16;
 #[derive(Clone)]
 pub(crate) struct MysqlConnection {
     config: database::Config,
-    pub(crate) grace: Duration,
     pools: Cache<String, MySqlPool>,
     check: Arc<Check>,
 }
@@ -50,7 +49,6 @@ impl MysqlConnection {
 
         Self {
             config: config.clone(),
-            grace: dbmcp_sql::GRACE,
             pools,
             check,
         }
@@ -214,10 +212,6 @@ impl Connection for MysqlConnection {
 
     fn query_timeout(&self) -> u64 {
         self.config.query_timeout
-    }
-
-    fn grace(&self) -> Duration {
-        self.grace
     }
 
     fn readonly(&self) -> bool {

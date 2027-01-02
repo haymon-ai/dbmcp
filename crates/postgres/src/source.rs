@@ -1,7 +1,6 @@
 //! `PostgreSQL` source: composes a [`PostgresConnection`] with privacy and mode.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::truncate::caps;
@@ -46,13 +45,6 @@ impl PostgresSource {
             privacy,
             mode,
         }
-    }
-
-    /// Sets the [`grace`](dbmcp_sql::Connection::grace) of the client timeout backstop.
-    #[must_use]
-    pub fn with_grace(mut self, grace: Duration) -> Self {
-        self.connection.grace = grace;
-        self
     }
 
     /// An empty window under the configured caps.

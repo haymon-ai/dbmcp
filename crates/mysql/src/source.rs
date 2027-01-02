@@ -1,7 +1,6 @@
 //! MySQL/MariaDB source: composes a [`MysqlConnection`] with privacy and mode.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use dbmcp_policy::{Access, Enforced, Privacy};
 use dbmcp_source::truncate::caps;
@@ -51,13 +50,6 @@ impl MysqlSource {
             privacy,
             mode,
         }
-    }
-
-    /// Sets the [`grace`](dbmcp_sql::Connection::grace) of the client timeout backstop.
-    #[must_use]
-    pub fn with_grace(mut self, grace: Duration) -> Self {
-        self.connection.grace = grace;
-        self
     }
 
     /// An empty window under the configured caps.

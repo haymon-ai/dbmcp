@@ -29,7 +29,6 @@ const PROGRESS_OPS: i32 = 1000;
 #[derive(Clone)]
 pub(crate) struct SqliteConnection {
     config: database::Config,
-    pub(crate) grace: Duration,
     pool: SqlitePool,
 }
 
@@ -45,7 +44,6 @@ impl SqliteConnection {
 
         Self {
             config: config.clone(),
-            grace: dbmcp_sql::GRACE,
             pool: create_lazy_pool(config, check),
         }
     }
@@ -65,10 +63,6 @@ impl Connection for SqliteConnection {
 
     fn query_timeout(&self) -> u64 {
         self.config.query_timeout
-    }
-
-    fn grace(&self) -> Duration {
-        self.grace
     }
 
     fn readonly(&self) -> bool {
