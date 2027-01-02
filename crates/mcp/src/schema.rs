@@ -5,8 +5,9 @@
 //! preserving every keyword the model and clients actually use.
 
 use std::any::{Any, TypeId, type_name};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
@@ -15,7 +16,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::Value;
 
 thread_local! {
-    static SCHEMA_CACHE: Mutex<HashMap<TypeId, Arc<JsonObject>>> = Mutex::new(HashMap::new());
+    static SCHEMA_CACHE: RefCell<HashMap<TypeId, Arc<JsonObject>>> = RefCell::new(HashMap::new());
 }
 
 /// Returns the input JSON schema for the tool parameter type `T`.
@@ -33,8 +34,7 @@ thread_local! {
 pub(crate) fn input_schema<T: JsonSchema + Any>() -> Arc<JsonObject> {
     SCHEMA_CACHE.with(|cache| {
         cache
-            .lock()
-            .expect("schema cache poisoned")
+            .borrow_mut()
             .entry(TypeId::of::<T>())
             .or_insert_with(|| Arc::new(build::<T>()))
             .clone()
