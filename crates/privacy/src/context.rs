@@ -122,8 +122,8 @@ struct Window {
 }
 
 fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16, stops: &[&str]) -> Window {
-    let safe_start = safe_left_boundary(text, start);
-    let safe_end = safe_right_boundary(text, end);
+    let safe_start = text.floor_char_boundary(start);
+    let safe_end = text.ceil_char_boundary(end);
 
     // One word more than `prefix`: a keyword may be glued to the match (`card4012`).
     let take = usize::from(prefix).saturating_add(1);
@@ -147,22 +147,6 @@ fn collect_window(text: &str, start: usize, end: usize, prefix: u16, suffix: u16
     let mut whole = folded;
     whole.extend(slack.iter().chain(&suffix_words).map(|w| fold(w)));
     Window { whole, split }
-}
-
-fn safe_left_boundary(text: &str, start: usize) -> usize {
-    let mut s = start.min(text.len());
-    while s > 0 && !text.is_char_boundary(s) {
-        s -= 1;
-    }
-    s
-}
-
-fn safe_right_boundary(text: &str, end: usize) -> usize {
-    let mut e = end.min(text.len());
-    while e < text.len() && !text.is_char_boundary(e) {
-        e += 1;
-    }
-    e
 }
 
 fn find_supportive_keyword(lists: &[&[String]], keywords: &[&'static str]) -> Option<&'static str> {

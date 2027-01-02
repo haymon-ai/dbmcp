@@ -19,13 +19,6 @@ pub struct AnonymizedText {
 #[must_use]
 pub fn anonymize(text: &str, results: Vec<RecognizerResult>, operator: &Operator) -> AnonymizedText {
     let surviving = overlap::resolve(text, results);
-    if surviving.is_empty() {
-        return AnonymizedText {
-            text: text.to_owned(),
-            operations: Vec::new(),
-        };
-    }
-
     let mut new_text = String::with_capacity(text.len());
     let mut operations = Vec::with_capacity(surviving.len());
     let mut cursor = 0usize;

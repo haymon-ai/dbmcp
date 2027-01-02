@@ -3,20 +3,13 @@
 use super::prelude::*;
 
 pub(super) fn validate(candidate: &str) -> ValidationOutcome {
-    // Buffer fits the longest valid card (19 digits); avoids a heap allocation.
-    let mut digits = [0u32; 19];
-    let mut len = 0usize;
-    for &b in candidate.as_bytes() {
-        if !b.is_ascii_digit() {
-            continue;
-        }
-        if len == digits.len() {
-            return ValidationOutcome::Invalid;
-        }
-        digits[len] = u32::from(b - b'0');
-        len += 1;
-    }
-    ValidationOutcome::from_bool((12..=19).contains(&len) && luhn_passes(digits[..len].iter().copied()))
+    let digits = || {
+        candidate
+            .bytes()
+            .filter(u8::is_ascii_digit)
+            .map(|b| u32::from(b - b'0'))
+    };
+    ValidationOutcome::from_bool((12..=19).contains(&digits().count()) && luhn_passes(digits()))
 }
 
 pub(super) fn luhn_passes<I: IntoIterator<Item = u32>>(digits: I) -> bool
