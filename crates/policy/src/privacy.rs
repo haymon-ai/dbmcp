@@ -6,7 +6,7 @@ use dbmcp_privacy::{Process, RedactionError, Redactor, RedactorInitError};
 use dbmcp_types::privacy;
 use serde_json::Value;
 
-use crate::Ruled;
+use crate::{Enforced, Ruled};
 
 /// The redactor and column rules of one source; the default (mode `none`) holds neither.
 #[derive(Clone, Default)]
@@ -75,6 +75,24 @@ impl Privacy {
             Some(redactor) => redactor.redact_rows(rows).await,
             None => Ok(rows),
         }
+    }
+
+    /// Redacts the rows of a statement run without column rules, beside its write counts.
+    ///
+    /// # Errors
+    ///
+    /// Propagates [`RedactionError`] from [`Redactor::redact_rows`].
+    pub async fn unruled(
+        &self,
+        rows: Vec<Value>,
+        (rows_affected, last_insert_id): (u64, Option<u64>),
+    ) -> Result<Enforced, RedactionError> {
+        let rows = self.redact_rows(rows).await?;
+        Ok(Enforced {
+            rows,
+            rows_affected,
+            last_insert_id,
+        })
     }
 
     /// Redacts a free-text message when a redactor is present, else returns it unchanged.

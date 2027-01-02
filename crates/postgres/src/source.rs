@@ -71,7 +71,7 @@ impl PostgresSource {
         if let Some(ruled) = self.privacy.ruled() {
             return self.enforce(ruled, sql, access, timeout_secs, database, window).await;
         }
-        let (rows_affected, last_insert_id) = match access {
+        let counts = match access {
             Access::Read => {
                 self.connection
                     .read_json(sql, database, timeout_secs, |row| window.push(row))
@@ -84,12 +84,7 @@ impl PostgresSource {
                     .await?
             }
         };
-        let rows = self.privacy.redact_rows(std::mem::take(&mut window.items)).await?;
-        Ok(Enforced {
-            rows,
-            rows_affected,
-            last_insert_id,
-        })
+        Ok(self.privacy.unruled(std::mem::take(&mut window.items), counts).await?)
     }
 }
 

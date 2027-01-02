@@ -69,7 +69,7 @@ impl SqliteSource {
         if let Some(ruled) = self.privacy.ruled() {
             return self.enforce(ruled, sql, access, timeout_secs, window).await;
         }
-        let (rows_affected, last_insert_id) = match access {
+        let counts = match access {
             Access::Read => {
                 self.connection
                     .read_json(sql, None, timeout_secs, |row| window.push(row))
@@ -82,12 +82,7 @@ impl SqliteSource {
                     .await?
             }
         };
-        let rows = self.privacy.redact_rows(std::mem::take(&mut window.items)).await?;
-        Ok(Enforced {
-            rows,
-            rows_affected,
-            last_insert_id,
-        })
+        Ok(self.privacy.unruled(std::mem::take(&mut window.items), counts).await?)
     }
 }
 
