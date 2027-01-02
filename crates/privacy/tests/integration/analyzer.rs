@@ -111,10 +111,7 @@ fn with_defaults_registers_full_catalog() {
 
 #[test]
 fn tag_table_is_frozen() {
-    let analyzer = Analyzer::builder()
-        .categories(Category::ALL.iter().copied())
-        .build()
-        .expect("build");
+    let analyzer = Analyzer::for_categories(Category::ALL).expect("build");
 
     let mut tags: Vec<(String, Category)> = analyzer
         .recognizers()
@@ -185,17 +182,8 @@ fn tag_table_is_frozen() {
 }
 
 #[test]
-fn override_semantics_neither_set_equals_with_defaults() {
-    let a = Analyzer::builder().build().expect("build");
-    assert_eq!(entity_names(&a), entity_names(&Analyzer::with_defaults()));
-}
-
-#[test]
 fn categories_filter_registry() {
-    let a = Analyzer::builder()
-        .categories([Category::Network])
-        .build()
-        .expect("build");
+    let a = Analyzer::for_categories(&[Category::Network]).expect("build");
     let names = entity_names(&a);
     assert!(
         names.contains(&"URL".to_string()),

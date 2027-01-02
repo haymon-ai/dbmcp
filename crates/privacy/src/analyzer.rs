@@ -82,10 +82,24 @@ impl Analyzer {
             .collect()
     }
 
-    /// Construct a fresh [`Builder`] for category routing.
-    #[must_use]
-    pub fn builder() -> Builder {
-        Builder::default()
+    /// Build an analyzer with only the default recognizers tagged with one of `categories`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AnalyzerBuildError::EmptyCategory`] for the first category
+    /// that no recognizer is tagged with.
+    pub fn for_categories(categories: &[Category]) -> Result<Self, AnalyzerBuildError> {
+        let recognizers: Vec<Recognizer> = crate::recognizers::all()
+            .into_iter()
+            .filter(|r| categories.contains(&r.category()))
+            .collect();
+        if let Some(&cat) = categories
+            .iter()
+            .find(|&&cat| !recognizers.iter().any(|r| r.category() == cat))
+        {
+            return Err(AnalyzerBuildError::EmptyCategory(cat));
+        }
+        Ok(Self { recognizers, ner: None })
     }
 
     /// Iterate the registry's recognizers in registration order.
@@ -95,24 +109,21 @@ impl Analyzer {
 
     /// Resolve a [`privacy::Config`] to an [`Analyzer`] for its `categories`; unset means all.
     ///
-    /// On builder error, falls back to [`Analyzer::with_defaults`] and logs at
+    /// On a build error, falls back to [`Analyzer::with_defaults`] and logs at
     /// `warn` level so a misconfiguration never disables redaction silently.
     #[must_use]
     pub fn from_config(config: &privacy::Config) -> Self {
         let Some(cats) = config.categories.as_ref() else {
             return Self::with_defaults();
         };
-        Self::builder()
-            .categories(cats.iter().copied())
-            .build()
-            .unwrap_or_else(|err| {
-                tracing::warn!(
-                    target: "dbmcp::pii",
-                    error = %err,
-                    "PII analyzer build failed; falling back to with_defaults()"
-                );
-                Self::with_defaults()
-            })
+        Self::for_categories(cats).unwrap_or_else(|err| {
+            tracing::warn!(
+                target: "dbmcp::pii",
+                error = %err,
+                "PII analyzer build failed; falling back to with_defaults()"
+            );
+            Self::with_defaults()
+        })
     }
 
     pub(crate) fn ner_engine(&self) -> Option<&crate::ner::NerEngine> {
@@ -121,55 +132,6 @@ impl Analyzer {
 
     pub(crate) fn attach_ner(&mut self, engine: std::sync::Arc<crate::ner::NerEngine>) {
         self.ner = Some(engine);
-    }
-}
-
-/// Typed builder that filters the `all()` registry by category.
-#[derive(Default, Debug)]
-pub struct Builder {
-    categories: Option<Vec<Category>>,
-}
-
-impl Builder {
-    /// Set the effective category set the analyzer filters by.
-    #[must_use]
-    pub fn categories(mut self, cats: impl IntoIterator<Item = Category>) -> Self {
-        let mut out: Vec<Category> = Vec::new();
-        for c in cats {
-            if !out.contains(&c) {
-                out.push(c);
-            }
-        }
-        self.categories = Some(out);
-        self
-    }
-
-    /// Build the [`Analyzer`] applying the resolved filters.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AnalyzerBuildError::EmptyCategory`] if a requested category
-    /// has zero recognizers tagging it.
-    pub fn build(self) -> Result<Analyzer, AnalyzerBuildError> {
-        let Some(cats) = self.categories else {
-            return Ok(Analyzer::with_defaults());
-        };
-
-        let kept: Vec<Recognizer> = crate::recognizers::all()
-            .into_iter()
-            .filter(|r| cats.contains(&r.category()))
-            .collect();
-
-        for &cat in &cats {
-            if !kept.iter().any(|r| r.category() == cat) {
-                return Err(AnalyzerBuildError::EmptyCategory(cat));
-            }
-        }
-
-        Ok(Analyzer {
-            recognizers: kept,
-            ner: None,
-        })
     }
 }
 

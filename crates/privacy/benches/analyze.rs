@@ -58,13 +58,8 @@ fn bench_analyzer_build(c: &mut Criterion) {
         b.iter_with_large_drop(Analyzer::with_defaults);
     });
 
-    group.bench_function("builder_filtered_financial", |b| {
-        b.iter_with_large_drop(|| {
-            Analyzer::builder()
-                .categories([Category::Financial])
-                .build()
-                .expect("build")
-        });
+    group.bench_function("for_categories_financial", |b| {
+        b.iter_with_large_drop(|| Analyzer::for_categories(&[Category::Financial]).expect("build"));
     });
     group.finish();
 }

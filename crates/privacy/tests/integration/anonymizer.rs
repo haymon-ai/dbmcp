@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use dbmcp_privacy::{
-    AnalysisExplanation, AnalyzeOptions, Analyzer, ChunkCount, Detector, Operator, RecognizerResult, Score,
-    ValidationOutcome, anonymize, operators::OperatorKind,
+    AnalysisExplanation, AnalyzeOptions, Analyzer, Detector, Operator, RecognizerResult, Score, ValidationOutcome,
+    anonymize,
 };
 use dbmcp_types::privacy::Entity;
 
@@ -22,10 +22,7 @@ fn make_result_scored(et: Entity, start: usize, end: usize, score: Score) -> Rec
         score,
         explanation: AnalysisExplanation {
             recognizer_name: Cow::Borrowed(et.as_str()),
-            pattern_name: None,
-            original_score: score,
             validation: ValidationOutcome::Unknown,
-            final_score: score,
             supportive_keyword: None,
             requires_context: false,
         },
@@ -47,18 +44,12 @@ fn us2_1_default_replace_rewrite() {
 }
 
 #[test]
-fn us2_2_mask_chars_to_mask_12_from_end_true() {
+fn us2_2_mask_covers_the_whole_span() {
     let analyzer = Analyzer::with_defaults();
     let text = "card 4111-1111-1111-1111";
     let results = analyzer.analyze(text, &AnalyzeOptions::default());
-    let mask = Operator::Mask {
-        masking_char: '*',
-        chars_to_mask: ChunkCount::N(12),
-        from_end: true,
-    };
-    let out = anonymize(text, results, &mask);
-    assert!(out.text.starts_with("card 4111-11"), "got {:?}", out.text);
-    assert!(out.text.ends_with("************"), "got {:?}", out.text);
+    let out = anonymize(text, results, &Operator::Mask);
+    assert_eq!(out.text, "card *******************");
     let cc = out
         .operations
         .iter()
@@ -178,7 +169,6 @@ fn hash_emits_keyed_token_shape() {
         &Operator::hash(KEY),
     );
     assert_eq!(out.text, "mail <EMAIL_ADDRESS_4e1f0dd69c51e84c> now");
-    assert_eq!(out.operations[0].operator, OperatorKind::Hash);
 }
 
 #[test]

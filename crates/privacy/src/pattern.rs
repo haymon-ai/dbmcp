@@ -62,10 +62,6 @@ impl Pattern {
         &self.name
     }
 
-    pub(crate) fn name_cow(&self) -> Cow<'static, str> {
-        self.name.clone()
-    }
-
     #[must_use]
     pub fn score(&self) -> Score {
         self.score

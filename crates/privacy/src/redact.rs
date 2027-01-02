@@ -156,7 +156,7 @@ impl Redactor {
     pub(crate) fn operator(&self, operator: privacy::Operator) -> Operator {
         match operator {
             privacy::Operator::Replace => Operator::Replace,
-            privacy::Operator::Mask => Operator::default_mask(),
+            privacy::Operator::Mask => Operator::Mask,
             privacy::Operator::Redact => Operator::Redact,
             privacy::Operator::Hash => self.hash.clone(),
         }
@@ -1239,10 +1239,7 @@ mod tests {
             score: s,
             explanation: AnalysisExplanation {
                 recognizer_name: Cow::Borrowed("test"),
-                pattern_name: None,
-                original_score: s,
                 validation: ValidationOutcome::Unknown,
-                final_score: s,
                 supportive_keyword: None,
                 requires_context: false,
             },
@@ -1621,7 +1618,7 @@ mod tests {
             r.operator(r.global)
         };
         assert_matches!(global(privacy::Operator::Replace), Operator::Replace);
-        assert_matches!(global(privacy::Operator::Mask), Operator::Mask { .. });
+        assert_matches!(global(privacy::Operator::Mask), Operator::Mask);
         assert_matches!(global(privacy::Operator::Redact), Operator::Redact);
         assert_matches!(global(privacy::Operator::Hash), Operator::Hash { .. });
     }

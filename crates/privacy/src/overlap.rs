@@ -240,10 +240,7 @@ mod tests {
             score: s,
             explanation: AnalysisExplanation {
                 recognizer_name: Cow::Borrowed(et.as_str()),
-                pattern_name: None,
-                original_score: s,
                 validation: ValidationOutcome::Unknown,
-                final_score: s,
                 supportive_keyword: None,
                 requires_context: false,
             },
@@ -361,7 +358,6 @@ mod tests {
         assert_eq!(spans(&r), [(Entity::Person, 0, 8)]);
         assert_eq!(r[0].score, Score::from_static(0.9));
         assert_eq!(r[0].detector, Detector::Pattern);
-        assert_eq!(r[0].explanation.final_score, Score::from_static(0.9));
     }
 
     #[test]
