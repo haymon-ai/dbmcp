@@ -79,12 +79,10 @@ impl Privacy {
 
     /// Redacts the rows of a statement run without column rules, beside its write counts.
     ///
-    /// Fails closed when column rules exist: those rows need [`ruled`](Self::ruled).
-    ///
     /// # Errors
     ///
-    /// Returns [`RedactionError::Internal`] when column rules exist, and
-    /// propagates [`RedactionError`] from [`Redactor::redact_rows`].
+    /// Fails closed with [`RedactionError::Internal`] when column rules exist (those rows
+    /// need [`ruled`](Self::ruled)); propagates [`Redactor::redact_rows`] errors.
     pub async fn unruled(
         &self,
         rows: Vec<Value>,

@@ -11,9 +11,7 @@ use sqlx_json::{QueryResult, RowExt};
 
 use crate::timeout::execute_with_timeout;
 
-/// Pool settings every backend shares, with `max_connections` chosen by the caller.
-///
-/// The acquire timeout is `config.connection_timeout` when set, else the sqlx default.
+/// Pool settings every backend shares.
 #[must_use]
 pub fn pool_options<DB: sqlx::Database>(
     config: &database::Config,

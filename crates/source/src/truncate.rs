@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::listing::Cursor;
-use crate::types::{ExplainResponse, ReadResponse, WriteResponse};
+use crate::types::ReadResponse;
 
 /// Hint returned beside `truncated: true` when a cap cut the output.
 pub const HINT: &str = "Output exceeded size caps. Select fewer or narrower columns or narrow the query; \
@@ -59,27 +59,6 @@ impl Truncation {
             truncated,
             hint: truncated.then_some(HINT),
             rows_omitted: (omitted > 0).then_some(omitted),
-        }
-    }
-}
-
-/// Drops the cursor: `explain` is never paged.
-impl From<ReadResponse> for ExplainResponse {
-    fn from(ReadResponse { rows, truncation, .. }: ReadResponse) -> Self {
-        Self { rows, truncation }
-    }
-}
-
-impl ReadResponse {
-    /// Adds the write counts and drops the cursor: `write` is never paged.
-    #[must_use]
-    pub fn written(self, rows_affected: u64, last_insert_id: Option<u64>) -> WriteResponse {
-        let Self { rows, truncation, .. } = self;
-        WriteResponse {
-            rows,
-            rows_affected,
-            last_insert_id,
-            truncation,
         }
     }
 }
