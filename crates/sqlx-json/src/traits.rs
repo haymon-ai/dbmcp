@@ -14,9 +14,7 @@ pub trait RowExt {
     /// produce [`Value::Null`].
     fn to_object(&self) -> Value;
 
-    /// Converts this row's column values to a list in column order.
-    ///
-    /// Keeps every column, duplicate names included; values match [`Self::to_object`].
+    /// Converts this row's column values, in column order; values match [`Self::to_object`].
     fn to_values(&self) -> Vec<Value>;
 }
 

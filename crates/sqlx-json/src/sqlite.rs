@@ -52,7 +52,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn values_keep_duplicate_names_and_order() {
+    async fn values_keep_every_column_in_order() {
         let row = fetch_row(
             "CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x');",
             "SELECT b, a, a AS b, NULL AS z FROM t",

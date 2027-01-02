@@ -139,6 +139,8 @@ impl Redactor {
         if rows.is_empty() {
             return Ok(RedactionStats::default());
         }
+        let detects = self.detects();
+        let global = || if detects { Action::Global } else { Action::Keep };
         let actions = match plan {
             Some(plan) => {
                 if let Some(row) = rows.iter().find(|row| row.len() != plan.columns.len()) {
@@ -152,18 +154,17 @@ impl Redactor {
                 plan.columns
                     .iter()
                     .map(|column| match column.position {
-                        Position::Global => Action::Global,
+                        Position::Global => global(),
                         Position::Action(operator, entity) => Action::Whole(self.rule_operator(operator), entity),
                         Position::Placeholder(entity) => Action::Placeholder(entity),
                     })
                     .collect::<Vec<_>>()
             }
-            None => columns.iter().map(|_| Action::Global).collect(),
+            None => columns.iter().map(|_| global()).collect(),
         };
 
         let row_count = rows.len();
         let columns = &*columns;
-        let detects = self.detects();
         let (mut roots, mut stats) = catch_unwind(AssertUnwindSafe(move || {
             let mut stats = RedactionStats::default();
             let mut roots = Vec::new();
@@ -181,12 +182,10 @@ impl Redactor {
                             *entity
                         }
                         Action::Global => {
-                            // Without an analyzer `walk` drops the frames unread.
-                            if detects {
-                                roots.push(Frame::KeyedChild(value, name.as_str().into()));
-                            }
+                            roots.push(Frame::KeyedChild(value, name.as_str().into()));
                             continue;
                         }
+                        Action::Keep => continue,
                     };
                     stats.total += 1;
                     *stats.by_entity.entry(entity).or_insert(0) += 1;
@@ -234,6 +233,8 @@ impl Redactor {
 /// How one output column's cells are redacted, its operator built once.
 enum Action {
     Global,
+    /// A `Global` cell with no analyzer to run.
+    Keep,
     Whole(Operator, Entity),
     Placeholder(Entity),
 }
