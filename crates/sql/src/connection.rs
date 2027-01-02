@@ -1,12 +1,34 @@
 //! Connection abstraction shared across database backends.
 
+use std::time::Duration;
+
 use crate::SqlError;
+use dbmcp_types::database;
 use futures_util::TryStreamExt as _;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Decode, Either, Execute, Executor, FromRow, Row, SqlSafeStr, SqlStr, Type};
 use sqlx_json::{QueryResult, RowExt};
 
 use crate::timeout::execute_with_timeout;
+
+/// Pool settings every backend shares, with `max_connections` chosen by the caller.
+///
+/// The acquire timeout is `config.connection_timeout` when set, else the sqlx default.
+#[must_use]
+pub fn pool_options<DB: sqlx::Database>(
+    config: &database::Config,
+    max_connections: u32,
+) -> sqlx::pool::PoolOptions<DB> {
+    let options = sqlx::pool::PoolOptions::new()
+        .max_connections(max_connections)
+        .min_connections(database::Config::DEFAULT_MIN_CONNECTIONS)
+        .idle_timeout(Duration::from_secs(database::Config::DEFAULT_IDLE_TIMEOUT_SECS))
+        .max_lifetime(Duration::from_secs(database::Config::DEFAULT_MAX_LIFETIME_SECS));
+    match config.connection_timeout {
+        Some(timeout) => options.acquire_timeout(Duration::from_secs(timeout)),
+        None => options,
+    }
+}
 
 /// Splits a query into its SQL text and bound arguments for safe execution.
 ///
