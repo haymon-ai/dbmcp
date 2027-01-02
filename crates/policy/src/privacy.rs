@@ -79,14 +79,22 @@ impl Privacy {
 
     /// Redacts the rows of a statement run without column rules, beside its write counts.
     ///
+    /// Fails closed when column rules exist: those rows need [`ruled`](Self::ruled).
+    ///
     /// # Errors
     ///
-    /// Propagates [`RedactionError`] from [`Redactor::redact_rows`].
+    /// Returns [`RedactionError::Internal`] when column rules exist, and
+    /// propagates [`RedactionError`] from [`Redactor::redact_rows`].
     pub async fn unruled(
         &self,
         rows: Vec<Value>,
         (rows_affected, last_insert_id): (u64, Option<u64>),
     ) -> Result<Enforced, RedactionError> {
+        if self.ruled().is_some() {
+            return Err(RedactionError::Internal(
+                "rows of a source with column rules must pass the rules".to_owned(),
+            ));
+        }
         let rows = self.redact_rows(rows).await?;
         Ok(Enforced {
             rows,
@@ -219,5 +227,22 @@ mod tests {
         let out = some.redact_rows(rows).await.expect("redacts");
         assert_eq!(out[0]["msg"], "ping me at <EMAIL_ADDRESS>");
         assert_eq!(some.redact_message(message).await, "no such table: <EMAIL_ADDRESS>");
+    }
+
+    #[tokio::test]
+    async fn unruled_refuses_a_source_with_rules() {
+        let rows = vec![json!({"ssn": "123-45-6789"})];
+        let plain = build(Some(&privacy::Config::default())).expect("builds");
+        let enforced = plain.unruled(rows.clone(), (0, None)).await.expect("redacts");
+        assert_eq!(enforced.rows.len(), 1);
+        for mode in [privacy::Mode::Rules, privacy::Mode::Full] {
+            let config = privacy::Config { mode, ..ruled() };
+            let privacy = build(Some(&config)).expect("builds");
+            assert_matches!(
+                privacy.unruled(rows.clone(), (0, None)).await,
+                Err(crate::RedactionError::Internal(_)),
+                "{mode:?}"
+            );
+        }
     }
 }
