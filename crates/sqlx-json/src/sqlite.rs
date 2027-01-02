@@ -52,24 +52,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn entries_keep_duplicate_names_and_order() {
+    async fn values_keep_duplicate_names_and_order() {
         let row = fetch_row(
             "CREATE TABLE t (a INTEGER, b TEXT); INSERT INTO t VALUES (1, 'x');",
             "SELECT b, a, a AS b, NULL AS z FROM t",
         )
         .await;
 
-        let entries = row.to_entries();
-
-        assert_eq!(
-            entries,
-            vec![
-                ("b".to_string(), json!("x")),
-                ("a".to_string(), json!(1)),
-                ("b".to_string(), json!(1)),
-                ("z".to_string(), Value::Null),
-            ]
-        );
+        assert_eq!(row.to_values(), vec![json!("x"), json!(1), json!(1), Value::Null]);
         let object = row.to_object();
         assert_eq!(object, json!({ "b": 1, "a": 1, "z": null }));
         let keys = object

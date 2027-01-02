@@ -6,7 +6,7 @@ use crate::SqlError;
 use dbmcp_types::database;
 use futures_util::TryStreamExt as _;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Decode, Either, Execute, Executor, FromRow, Row, SqlSafeStr, SqlStr, Type};
+use sqlx::{AssertSqlSafe, Column, Decode, Either, Execute, Executor, FromRow, Row, SqlSafeStr, SqlStr, Type};
 use sqlx_json::{QueryResult, RowExt};
 
 use crate::timeout::execute_with_timeout;
@@ -300,12 +300,12 @@ where
                 Either::Left(result) => results.push((result, std::mem::take(&mut rows))),
                 Either::Right(row) => {
                     rows += 1;
-                    let (row_names, values): (Vec<String>, Vec<Value>) = row.to_entries().into_iter().unzip();
                     if names.is_none() {
+                        let row_names: Vec<String> = row.columns().iter().map(|c| c.name().to_owned()).collect();
                         first(&row, &row_names)?;
+                        names = Some(row_names);
                     }
-                    names.get_or_insert(row_names);
-                    sink(Value::Array(values));
+                    sink(Value::Array(row.to_values()));
                 }
             }
         }
