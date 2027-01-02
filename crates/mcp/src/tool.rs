@@ -145,15 +145,6 @@ struct Entry<S> {
     run: Runner<S>,
 }
 
-impl<S> Clone for Entry<S> {
-    fn clone(&self) -> Self {
-        Self {
-            tool: self.tool.clone(),
-            run: self.run,
-        }
-    }
-}
-
 /// The tools of one source.
 ///
 /// [`register`](Self::register) is the only way in, and tools run only through
@@ -165,7 +156,7 @@ pub struct ToolManager<S> {
 }
 
 /// What [`ToolManager::register`] adds to each tool's name, title and description.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Naming {
     prefix: String,
     title: String,
@@ -249,15 +240,6 @@ impl<S: Source> ToolManager<S> {
     fn entry(&self, name: &str) -> Option<(&'static str, &Entry<S>)> {
         let bare = name.strip_prefix(self.naming.prefix.as_str())?;
         self.tools.get_key_value(bare).map(|(bare, entry)| (*bare, entry))
-    }
-}
-
-impl<S> Clone for ToolManager<S> {
-    fn clone(&self) -> Self {
-        Self {
-            tools: self.tools.clone(),
-            naming: self.naming.clone(),
-        }
     }
 }
 
